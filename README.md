@@ -15,7 +15,9 @@
 
 Click into a message, a document, or a code editor. Hold **Left Alt** (**Left Option** on Mac) and speak. [TinyASR](vendor/tinyasr/README.md) shows your words at the top of the screen. Release the key and Ditto inserts the finished text at your cursor.
 
-The built-in speech model runs on your CPU. You can dictate in **English, Portuguese, Spanish, or Italian** without an account, an API key, or an internet connection.
+Ditto includes a TinyASR language pack for **English, Portuguese, Spanish, and Italian**. Dictation runs on your CPU without an account, an API key, or an internet connection.
+
+**[TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)** · [75 languages](vendor/tinyasr/README.md#models) · [Benchmark](https://dkaraush.github.io/tinyasr/benchmark.html) · [Live Demo](https://dkaraush.github.io/tinyasr/web/)
 
 ## Get Ditto
 
