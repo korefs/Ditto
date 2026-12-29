@@ -1,0 +1,8 @@
+# o programa roda em qualquer Windows, sem instalar o Visual C++
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# o motor de correção é C++: compilado para qualquer PC com AVX2 (2013 em diante), e não para o processador desta máquina.
+# `fix::able` confere antes de usar
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"

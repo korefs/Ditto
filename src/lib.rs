@@ -1,0 +1,19 @@
+//! Ditado e transcrição com o TinyASR. O visual e várias ideias vêm do Vein (MIT, Aiden Kim); veja LICENSES.md.
+pub mod behind;
+pub mod chime;
+pub mod engine;
+pub mod fix;
+pub mod glow;
+pub mod hold;
+pub mod library;
+pub mod live;
+pub mod media;
+pub mod models;
+pub mod player;
+pub mod quiet;
+pub mod resample;
+pub mod ring;
+pub mod typist;
+pub mod wav;
+pub mod tray;
+pub mod win;

@@ -1,0 +1,47 @@
+# Compilação
+/target/
+
+# Programa pronto, pacotes e modelos de correção (grandes demais para o git: o .exe vai em Releases)
+/app/
+*.exe
+*.rar
+*.zip
+*.7z
+*.gguf
+*.downloading
+*.building
+
+# Testes: só os scripts vão. Gravações de voz, telas e configurações ficam no PC
+/tests/*
+!/tests/*.ps1
+!/tests/*.py
+
+# TinyASR: só o código do motor. Os modelos que o Ditto usa estão em /models
+/vendor/tinyasr/models/
+/vendor/tinyasr/web/
+/vendor/tinyasr/benchmark.*
+
+# Skills de IA (voltam pelo skills-lock.json) e ajustes pessoais
+/.agents/
+/.claude/
+
+# Gerados
+/output/
+__pycache__/
+*.pyc
+*.log
+
+# Segredos
+.env
+.env.*
+*.pem
+*.key
+
+# Windows e editores
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+
+wireframes
