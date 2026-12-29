@@ -6,19 +6,33 @@
 
 <p align="center">
   <strong>Hold <kbd>Left Alt</kbd> to speak. Release to type.</strong><br>
-  Offline dictation for Windows, powered by <a href="vendor/tinyasr/README.md">TinyASR</a>.
+  Ultrafast offline dictation
 </p>
 
 <p align="center">
   <img src="docs/media/dictation.gif" width="664" alt="A glowing ring follows the speaker’s voice as TinyASR transcribes “Let’s meet at the station at ten. I’ll bring the camera.”">
 </p>
 
-Click into a message, a document, or a code editor. As you speak, **TinyASR** shows your words at the top of the screen. Release the key and Ditto inserts the finished text at your cursor.
+Click into a message, a document, or a code editor. Hold **Left Alt** (**Left Option** on Mac) and speak. [TinyASR](vendor/tinyasr/README.md) shows your words at the top of the screen. Release the key and Ditto inserts the finished text at your cursor.
 
-The speech model ships inside `Ditto.exe` and runs on your CPU. You can dictate in **English, Portuguese, Spanish, or Italian** without an account, an API key, or an internet connection.
+The built-in speech model runs on your CPU. You can dictate in **English, Portuguese, Spanish, or Italian** without an account, an API key, or an internet connection.
 
-> [!TIP]
-> The interface is in Portuguese. For English dictation, open **Início** and choose **Inglês** under **Idioma**. Leave **Microfone** selected as your audio source.
+## Get Ditto
+
+Choose a [stable release](https://github.com/korefs/Ditto/releases/latest) or try a [nightly build](https://github.com/korefs/Ditto/releases) marked **Pre-release**.
+
+| Platform | Download | Getting started |
+| --- | --- | --- |
+| Windows x64 | `Ditto-windows-x86_64.exe` | Run it from a folder you can write to. |
+| Linux x64 | `Ditto-linux-x86_64.tar.gz` | Extract the archive and run `./Ditto` in an X11 session. |
+| Mac with Apple silicon (M1 or newer) | `Ditto-macos-aarch64.zip` | Unzip and move Ditto to Applications. |
+| Intel Mac | `Ditto-macos-x86_64.zip` | Unzip and move Ditto to Applications. |
+
+On macOS, allow microphone access, Input Monitoring for the Option key, and Accessibility for typing. The macOS bundles are ad hoc signed and have not been notarized by Apple. On Linux, use X11 for system-wide dictation. On Debian and Ubuntu, run `sudo apt install libxkbcommon-x11-0 curl` for keyboard support and optional model downloads. Under native Wayland you can record and import audio, but global shortcuts and typing into other apps are disabled.
+
+Ditto follows your system language. The interface supports English, Brazilian Portuguese, Spanish, and Simplified Chinese, with English as the fallback. Change it in **Settings → General → Interface language**. The dictation language has its own selector.
+
+Release builds automatically check GitHub at startup and every six hours. **Settings → General → Updates** lets you switch channels, disable automatic checks, or check now. A verified update takes effect the next time you quit and reopen Ditto. [How releases work](docs/releases.md)
 
 <details>
 <summary>Build Ditto from source</summary>
@@ -29,7 +43,9 @@ On Windows, install Rust for x64 MSVC, Visual Studio C++ Build Tools, the Window
 bash tools/build.sh build --locked --release --bin Ditto
 ```
 
-Open `target/release/Ditto.exe` to start dictating.
+The Windows executable is `target/release/Ditto.exe`.
+
+On Linux and macOS, install Rust, CMake, and a C++ toolchain. On Ubuntu, install the development libraries with `sudo apt install build-essential cmake pkg-config libasound2-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev`. On macOS, install Xcode Command Line Tools. Build the executable with `cargo build --locked --release --bin Ditto` and run `target/release/Ditto`. Use the packaged macOS app for microphone permissions and automatic updates.
 
 </details>
 
@@ -39,28 +55,28 @@ Which way were we going after the station? Press <kbd>Ctrl</kbd> + <kbd>F</kbd> 
 
 ![Ditto in dark mode with a searchable history, a 42-second waveform, and three timestamped paragraphs from Saturday photo walk](docs/media/transcript.png)
 
-- **Record a conversation.** Choose your microphone, PC audio, or both. When you include PC audio, Ditto saves the transcript to history without typing into another app.
-- **Transcribe a file.** Drop in audio or video, or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. For import and playback, put `ffmpeg.exe` beside `Ditto.exe` or on your `PATH`.
-- **Keep your notes.** Copy text with or without timestamps, or open the Markdown files in `%USERPROFILE%\Ditados`.
+- **Record a conversation.** Record your microphone on any platform. On Windows, you can include system audio or record it on its own. These recordings go to history without typing into another app.
+- **Transcribe a file.** Drop in audio or video, or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. For import and playback, install FFmpeg on your `PATH` or put it beside the executable.
+- **Keep your notes.** Copy text with or without timestamps, or open the Markdown files in `~/Ditados` (`%USERPROFILE%\Ditados` on Windows).
 
 ## Eight ways to see your voice
 
 ![Eight voice animations reacting to the same spoken phrase. Pulse, Sway, Light, Ribbons, Bars, Drops, Aurora, and Sparks](docs/media/voice-styles.gif)
 
-Try a ring that pulses above your words or ribbons that sweep down from the top of the screen. Open **Configurações → Aparência → Testar animação** to preview each style without using the microphone. Pick a palette or mix your own four colors.
+Try a ring that pulses above your words or ribbons that sweep down from the top of the screen. Open **Settings → Appearance → Test animation** to preview each style without using the microphone. Pick a palette or mix your own four colors.
 
 ## Optional correction with Cohere Nano and Parakeet
 
-TinyASR always handles live captions. For microphone-only dictation, **Configurações → Correção** lets a second model listen to the audio again before Ditto inserts the final text.
+On first launch, Ditto offers to download **Cohere Nano** once on compatible hardware. You can decline and install it later in **Settings → Correction**. For microphone-only dictation, a second model can listen to the audio again before Ditto inserts the final text. TinyASR keeps the live captions running.
 
 | Model | Best fit | Download |
 | --- | --- | ---: |
-| **TinyASR** alone | Live dictation with **Sem correção** | Built in |
+| **TinyASR** alone | Live dictation with **No correction** | Built in |
 | **Cohere Nano** | Recommended multilingual second pass | 528 MB |
 | **Parakeet PT-BR** | Brazilian Portuguese | 941 MB |
 | **Parakeet v3** | NVIDIA’s multilingual model | 740 MB |
 
-Optional models run offline after download. You can also choose a compatible local `.gguf` file under **Outro modelo**.
+Optional models run offline after download. You can also choose a compatible local `.gguf` file under **Other model**.
 
 ## License
 

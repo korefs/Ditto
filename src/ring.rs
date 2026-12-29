@@ -1,5 +1,6 @@
 //! O movimento do anel de voz: portado do Voice Ring 0.2.0, de Jakub Antalik (MIT, ver `LICENSES.md`).
 //! Aqui só a conta; quem pinta é `aura.rs` do programa.
+use crate::i18n as t;
 use std::collections::VecDeque;
 use std::f64::consts::{PI, TAU};
 
@@ -24,15 +25,15 @@ impl Style {
 }
 
 /// Com o nome guardado nas configurações e o que aparece na tela.
-pub const STYLES: [(Style, &str, &str, &str); 8] = [
-    (Style::Pulse, "pulsar", "Pulsar", "O anel abre e fecha com a voz"),
-    (Style::Sway, "ondular", "Ondular", "O anel dobra e balança com a voz"),
-    (Style::Light, "luz", "Luz", "Um clarão que desce do alto da tela"),
-    (Style::Ribbons, "fitas", "Fitas", "Fitas de cor que ondulam"),
-    (Style::Bars, "barras", "Barras", "Barrinhas que crescem com cada som"),
-    (Style::Drops, "gotas", "Gotas", "Um líquido que escorre, junta e separa"),
-    (Style::Aurora, "aurora", "Aurora", "Cortinas de luz, como as do céu do norte"),
-    (Style::Sparks, "faiscas", "Faíscas", "Pontinhos de luz que caem e piscam"),
+pub const STYLES: [(Style, &str, t::Label, t::Label); 8] = [
+    (Style::Pulse, "pulsar", t::PULSE, t::PULSE_HINT),
+    (Style::Sway, "ondular", t::SWAY, t::SWAY_HINT),
+    (Style::Light, "luz", t::LIGHT, t::LIGHT_HINT),
+    (Style::Ribbons, "fitas", t::RIBBONS, t::RIBBONS_HINT),
+    (Style::Bars, "barras", t::BARS, t::BARS_HINT),
+    (Style::Drops, "gotas", t::DROPS, t::DROPS_HINT),
+    (Style::Aurora, "aurora", t::AURORA, t::AURORA_HINT),
+    (Style::Sparks, "faiscas", t::SPARKS, t::SPARKS_HINT),
 ];
 
 pub const RINGS: usize = 6;
@@ -331,11 +332,26 @@ pub fn frame(size: f64, t: f64, v: &Voice, style: Style) -> Frame {
 mod tests {
     use super::*;
 
-    /// Numa fala de verdade, abre e fecha a cada poucas sílabas, bem mais do que treme.
+    /// Pulsos de 180 Hz com pausas regulares, sem depender de uma gravação pessoal.
     #[test]
     fn abre_e_fecha_com_a_fala() {
+        let x: Vec<f32> = (0..48_000 * 7).map(|i| {
+            let t = i as f32 / 48_000.;
+            let envelope = (t * 2. * std::f32::consts::TAU).sin().max(0.);
+            0.4 * envelope * (t * 180. * std::f32::consts::TAU).sin()
+        }).collect();
+        check_pulses(&x);
+    }
+
+    #[test]
+    #[ignore = "optional local speech recording"]
+    fn real_speech() {
         let wav = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speech48k.wav")).unwrap();
         let x: Vec<f32> = wav[44..].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0).take(48_000 * 7).collect();
+        check_pulses(&x);
+    }
+
+    fn check_pulses(x: &[f32]) {
         let (mut f, mut open) = (Follower::default(), Vec::new());
         for end in (WINDOW..x.len()).step_by(800) {
             f.read(&x[end - WINDOW..end], 48_000.0, 1.0 / 60.0);
@@ -361,7 +377,7 @@ mod tests {
     #[test]
     fn pulsa_de_dentro_para_fora() {
         let mut f = Follower::default();
-        let mut far = |f: &mut Follower, level: f64, steps: usize| -> Vec<[f64; RINGS]> {
+        let far = |f: &mut Follower, level: f64, steps: usize| -> Vec<[f64; RINGS]> {
             let one = |f: &mut Follower| {
                 f.pretend(level);
                 f.step(1.0 / 60.0, false);

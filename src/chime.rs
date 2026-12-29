@@ -1,4 +1,5 @@
 //! Os sons de quando o ditado começa e para. As gravações são as do Hex (MIT, Christopher Langton; veja `LICENSES.md`).
+use crate::i18n as t;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -6,27 +7,27 @@ use std::time::Duration;
 
 pub struct Set {
     pub key: &'static str,
-    pub name: &'static str,
-    pub about: &'static str,
+    pub name: t::Label,
+    pub about: t::Label,
     start: &'static [u8],
     stop: &'static [u8],
 }
 
 macro_rules! set {
-    ($key:literal, $name:literal, $about:literal) => {
+    ($key:literal, $name:expr, $about:expr) => {
         Set { key: $key, name: $name, about: $about, start: include_bytes!(concat!("../assets/sounds/", $key, "-start.wav")), stop: include_bytes!(concat!("../assets/sounds/", $key, "-stop.wav")) }
     };
 }
 
 /// Na ordem da lista do Hex.
 pub static SETS: [Set; 7] = [
-    set!("classic", "Teclas clássicas", "Dois cliques no início, um sopro no fim"),
-    set!("signature", "Kalimba", "Um motivo de kalimba que sobe e volta para casa"),
-    set!("click", "Clique", "Cliques de teclas mecânicas"),
-    set!("soft", "Tom suave", "Bipes quentes e arredondados"),
-    set!("wood", "Madeira", "Marimba suave e blocos de madeira ocos"),
-    set!("analog", "Sintetizador quente", "Um sintetizador analógico suave"),
-    set!("thock", "Thock", "Uma tecla de teclado grave e macia"),
+    set!("classic", t::CLASSIC, t::CLASSIC_DESC),
+    set!("signature", t::KALIMBA, t::KALIMBA_DESC),
+    set!("click", t::CLICK, t::CLICK_DESC),
+    set!("soft", t::SOFT, t::SOFT_DESC),
+    set!("wood", t::WOOD, t::WOOD_DESC),
+    set!("analog", t::SYNTH, t::SYNTH_DESC),
+    set!("thock", t::THOCK, t::THOCK_DESC),
 ];
 pub const DEFAULT: usize = 3;
 pub const VOLUME: f32 = 0.5;
@@ -111,10 +112,10 @@ fn worker(rx: &Receiver<Ask>) {
 
 fn open(x: Vec<f32>) -> Result<cpal::Stream, String> {
     let e = |e: cpal::Error| e.to_string();
-    let dev = cpal::default_host().default_output_device().ok_or("sem saída")?;
+    let dev = cpal::default_host().default_output_device().ok_or(t::NO_OUTPUT.get())?;
     let cfg = dev.default_output_config().map_err(e)?;
     if cfg.sample_format() != cpal::SampleFormat::F32 {
-        return Err("formato".into());
+        return Err(t::BAD_FORMAT.get().into());
     }
     let (ch, step, mut n) = (cfg.channels() as usize, HZ / cfg.sample_rate() as f64, 0u64);
     let stream = dev
@@ -179,6 +180,6 @@ mod tests {
                 assert!((0.02..=1.0).contains(&top), "{} chega a {top}", s.key);
             }
         }
-        assert_eq!(SETS[DEFAULT].name, "Tom suave");
+        assert_eq!(SETS[DEFAULT].name.get(), t::SOFT.get());
     }
 }

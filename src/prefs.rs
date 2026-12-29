@@ -1,16 +1,20 @@
 //! Preferências da janela. As categorias editam as mesmas configurações usadas pelo motor.
+use ditado::i18n as t;
 use crate::app::{Act, App, choice, language_picker};
 use crate::design::*;
 use ditado::engine::{MIC, PC, Settings, View};
 use ditado::fix::{self, State};
-use ditado::hold::LISTENS;
+use ditado::hold::{self, LISTENS};
 use ditado::models::{self, KINDS, Stage};
 use ditado::quiet::{CHOICES, During};
-use ditado::{chime, tray, win};
+use ditado::chime;
+#[cfg(windows)]
+use ditado::{tray, win};
 use eframe::egui::{self, Align2, Key, Popup, Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 mod appearance;
+mod updates;
 
 const PAD: f32 = 12.;
 const LOW: f32 = 54.;
@@ -27,20 +31,23 @@ pub enum Tab {
     Keys,
 }
 
-pub const TABS: [(Tab, &str, Icon); 6] = [
-    (Tab::General, "Geral", Icon::Gear),
-    (Tab::Dictation, "Ditado", Icon::Mic),
-    (Tab::Appearance, "Aparência", Icon::Colors),
-    (Tab::Correction, "Correção", Icon::Spell),
-    (Tab::Sounds, "Sons", Icon::Audio),
-    (Tab::Keys, "Atalhos", Icon::Keyboard),
+pub const TABS: [(Tab, t::Label, Icon); 6] = [
+    (Tab::General, t::GENERAL, Icon::Gear),
+    (Tab::Dictation, t::DICTATION, Icon::Mic),
+    (Tab::Appearance, t::APPEARANCE, Icon::Colors),
+    (Tab::Correction, t::CORRECTION, Icon::Spell),
+    (Tab::Sounds, t::SOUNDS, Icon::Audio),
+    (Tab::Keys, t::SHORTCUTS, Icon::Keyboard),
 ];
 
 #[derive(Default)]
 pub struct Prefs {
     pub open: bool,
+    pub language: Option<t::Language>,
+    pub updates: updates::Updates,
     pub collapsed: bool,
     pub tab: Tab,
+    #[cfg(windows)]
     login: bool,
     playing: Option<(usize, Instant)>,
     preview: appearance::Preview,
@@ -48,6 +55,7 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn turn(&mut self, open: bool) {
+        #[cfg(windows)]
         if open {
             self.login = win::opens_at_login();
         }
@@ -85,7 +93,7 @@ pub fn show(app: &mut App, ui: &mut Ui, sheet: Rect, v: &mut View, pal: Palette,
     scroll.show(&mut child, |ui| {
         ui.set_width(area.width());
         let head = slot(ui, 48.);
-        let name = TABS.iter().find(|(t, _, _)| *t == p.tab).unwrap().1;
+        let name = TABS.iter().find(|(t, _, _)| *t == p.tab).unwrap().1.get();
         label(ui, head, name, TITLE, 650., pal.ink);
         ui.add_space(if area.height() < 530. { 7. } else { 16. });
         match p.tab {
@@ -94,7 +102,7 @@ pub fn show(app: &mut App, ui: &mut Ui, sheet: Rect, v: &mut View, pal: Palette,
             Tab::Appearance => p.preview.show(ui, head, &mut v.settings, area.height(), pal),
             Tab::Correction => {
                 let intro = slot(ui, 26.);
-                label(ui, intro, "Escolha o modelo que revisa o texto ao terminar o ditado.", 14., REGULAR, pal.quiet);
+                label(ui, intro, t::CORRECTION_HINT.get(), 14., REGULAR, pal.quiet);
                 ui.add_space(18.);
                 fixers(&v.settings, &v.fixer, v.fetch.as_ref(), ui, pal, acts);
             }
@@ -106,86 +114,112 @@ pub fn show(app: &mut App, ui: &mut Ui, sheet: Rect, v: &mut View, pal: Palette,
 }
 
 fn general(p: &mut Prefs, ui: &mut Ui, v: &mut View, pal: Palette, acts: &mut Vec<Act>) {
-    section(ui, "Interface", pal);
-    let r = setting(ui, "Tema do Ditto", "", 202., false, pal);
+    section(ui, t::INTERFACE.get(), pal);
+    let r = setting(ui, t::THEME.get(), "", 202., false, pal);
     let mut dark = ui.ctx().theme() == egui::Theme::Dark;
     let old = dark;
-    pair(ui, r, ["Claro", "Escuro"], &mut dark, pal);
+    pair(ui, r, [t::LIGHT_THEME.get(), t::DARK_THEME.get()], &mut dark, pal);
     if old != dark {
         acts.push(Act::Theme);
     }
-    section(ui, "Ao iniciar", pal);
-    let on = p.login;
-    if switch(ui, "Abrir com o Windows", "O Ditto começa minimizado.", on, false, pal) {
-        match win::open_at_login(!on) {
-            Ok(()) => p.login = !on,
-            Err(e) => acts.push(Act::Say(e)),
+    let r = setting(ui, t::UI_LANGUAGE.get(), "", 200., true, pal);
+    let selected = p.language.map_or(t::AUTO_LANGUAGE.get(), t::Language::name);
+    let b = dropdown(ui, end_of(r, 192., 34.), t::UI_LANGUAGE.get(), selected, true);
+    Popup::menu(&b).show(|ui| {
+        for lang in std::iter::once(None).chain(t::LANGUAGES.map(Some)) {
+            let name = lang.map_or(t::AUTO_LANGUAGE.get(), t::Language::name);
+            if choice(ui, p.language == lang, name) {
+                p.language = lang;
+                t::select(lang);
+                #[cfg(windows)]
+                tray::sync();
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+    p.updates.show(ui, pal);
+    if !hold::available() {
+        ui.label(egui::RichText::new(t::WAYLAND.get()).size(14.).color(pal.quiet));
+        return;
+    }
+    section(ui, t::STARTUP.get(), pal);
+    #[cfg(windows)]
+    {
+        let on = p.login;
+        if switch(ui, t::LOGIN.get(), t::LOGIN_HINT.get(), on, false, pal) {
+            match win::open_at_login(!on) {
+                Ok(()) => p.login = !on,
+                Err(e) => acts.push(Act::Say(e)),
+            }
         }
     }
     let set = &mut v.settings;
-    if switch(ui, "Ativar o ditado ao abrir", "O atalho Alt fica disponível ao abrir o Ditto.", set.open_listening, true, pal) {
+    if switch(ui, t::ENABLE_START.get(), &t::ENABLE_HINT.with_key(), set.open_listening, true, pal) {
         set.open_listening = !set.open_listening;
     }
-    section(ui, "Em segundo plano", pal);
-    if switch(ui, "Minimizar e fechar para a bandeja", "Para sair, clique com o botão direito no ícone perto do relógio.", set.tray, false, pal) {
+    section(ui, t::BACKGROUND.get(), pal);
+    #[cfg(windows)]
+    if switch(ui, t::TRAY.get(), t::TRAY_HINT.get(), set.tray, false, pal) {
         set.tray = !set.tray;
         tray::set(set.tray);
     }
     let on = LISTENS.load(Relaxed);
-    if switch(ui, "Ouvir a tecla Alt agora", "Mesmo em pausa, o botão Gravar continua disponível.", on, true, pal) {
+    if switch(ui, &t::LISTEN_ALT.with_key(), t::LISTEN_HINT.get(), on, true, pal) {
         acts.push(Act::Listen(!on));
     }
 }
 
 fn dictation(p: &mut Prefs, mics: &mut Vec<(String, String)>, ui: &mut Ui, v: &mut View, pal: Palette) {
-    section(ui, "Entrada de áudio", pal);
-    for (index, name, tip) in [(MIC, "Microfone", ""), (PC, "Som do PC", "Inclui o áudio de chamadas e vídeos.")] {
+    section(ui, t::INPUT.get(), pal);
+    for (index, name, tip) in [(MIC, t::MICROPHONE.get(), ""), (PC, t::PC_AUDIO.get(), t::INCLUDE_PC.get())] {
+        if index == PC && !cfg!(windows) { continue; }
         let on = v.settings.hear[index];
         let alone = on && !v.settings.hear[1 - index];
-        let hint = if alone { "Ligue a outra fonte antes de desligar esta." } else { tip };
+        let hint = if alone { t::REQUIRE_SOURCE.get() } else { tip };
         if switch(ui, name, hint, on, index == PC, pal) && !alone {
             v.settings.hear[index] = !on;
         }
         if index == MIC && v.settings.hear[MIC] {
-            let r = setting(ui, "Dispositivo de entrada", "", 242., true, pal);
+            let r = setting(ui, t::INPUT_DEVICE.get(), "", 242., true, pal);
             let name = v
                 .settings
                 .mic
                 .as_ref()
-                .map_or("Padrão do Windows", |id| mics.iter().find(|m| &m.0 == id).map_or("Dispositivo indisponível", |m| m.1.as_str()));
-            let open = dropdown(ui, end_of(r, 232., 34.), "Microfone", name, v.now.is_none());
+                .map_or(t::SYSTEM_DEFAULT.get(), |id| mics.iter().find(|m| &m.0 == id).map_or(t::UNAVAILABLE_DEVICE.get(), |m| m.1.as_str()));
+            let open = dropdown(ui, end_of(r, 232., 34.), t::MICROPHONE.get(), name, v.now.is_none());
             crate::app::microphone_menu(&open, mics, v);
         }
     }
-    section(ui, "Transcrição", pal);
-    let r = setting(ui, "Idioma do ditado", "", 160., false, pal);
+    section(ui, t::TRANSCRIPT.get(), pal);
+    let r = setting(ui, t::DICTATION_LANGUAGE.get(), "", 160., false, pal);
     language_picker(ui, end_of(r, 150., 34.), v);
-    if switch(ui, "Escrever onde está o cursor", "Desative para guardar o texto só no histórico.", v.settings.type_out, true, pal) {
+    if hold::available() && switch(ui, t::TYPE_AT_CURSOR.get(), t::TYPE_HINT.get(), v.settings.type_out, true, pal) {
         v.settings.type_out = !v.settings.type_out;
     }
     let name = match v.settings.fixer.as_str() {
-        models::FILE => "Modelo local",
-        key => models::Kind::find(key).map_or("Sem correção", |k| k.name),
+        _ if models::chosen(&v.settings).is_none() => t::NO_CORRECTION.get(),
+        models::FILE => t::LOCAL_MODEL.get(),
+        key => models::Kind::find(key).map_or(t::NO_CORRECTION.get(), |k| k.name),
     };
-    let r = setting(ui, "Correção ao terminar", name, 176., true, pal);
-    if button(ui, end_of(r, 166., 36.), "Escolher modelo", Some(Icon::Spell), false, true).clicked() {
+    let r = setting(ui, t::CORRECT_END.get(), name, 176., true, pal);
+    if button(ui, end_of(r, 166., 36.), t::PICK_MODEL.get(), Some(Icon::Spell), false, true).clicked() {
         p.choose(Tab::Correction);
     }
 }
 
 fn keys(ui: &mut Ui, hotkey: Option<&str>, pal: Palette) {
     for (i, (what, key)) in [
-        ("Ditar enquanto segura a tecla", "Alt"),
-        ("Iniciar ou parar a gravação", hotkey.unwrap_or("Indisponível")),
-        ("Importar arquivo", "Ctrl+O"),
-        ("Buscar no histórico", "Ctrl+F"),
-        ("Mostrar ou ocultar a lateral", "Ctrl+B"),
-        ("Abrir ou fechar as configurações", "Ctrl+,"),
-        ("Reproduzir ou pausar", "Espaço"),
-        ("Voltar ou avançar 5 segundos", "←+→"),
-        ("Percorrer as gravações", "↑+↓"),
-        ("Renomear gravação", "F2"),
-        ("Mover para a Lixeira", "Delete"),
+        (t::HOLD_KEY.get(), if hold::available() { t::DICTATION_KEY } else { t::UNAVAILABLE.get() }),
+        (t::TOGGLE_RECORDING.get(), hotkey.unwrap_or(t::UNAVAILABLE.get())),
+        (t::IMPORT.get(), "Ctrl+O"),
+        (t::SEARCH.get(), "Ctrl+F"),
+        (t::TOGGLE_SIDEBAR.get(), "Ctrl+B"),
+        (t::TOGGLE_SETTINGS.get(), "Ctrl+,"),
+        (t::PLAY_PAUSE.get(), t::SPACE.get()),
+        (t::SEEK.get(), "←+→"),
+        (t::BROWSE.get(), "↑+↓"),
+        (t::RENAME_RECORDING.get(), "F2"),
+        (t::MOVE_TRASH.get(), "Delete"),
     ]
     .into_iter()
     .enumerate()
@@ -203,24 +237,24 @@ fn sounds(p: &mut Prefs, ui: &mut Ui, set: &mut Settings, pal: Palette) {
     if p.playing.is_some_and(|(_, end)| Instant::now() >= end) {
         p.playing = None;
     }
-    section(ui, "Início e fim do ditado", pal);
-    let r = setting(ui, "Volume dos avisos", "", 218., false, pal);
-    let shown = if set.volume > 0. { format!("{:.0}%", set.volume * 100.) } else { "Desligado".into() };
-    if slider(ui, r, "Volume dos avisos", &mut set.volume, 0., &shown, pal) {
+    section(ui, t::CUES.get(), pal);
+    let r = setting(ui, t::CUE_VOLUME.get(), "", 218., false, pal);
+    let shown = if set.volume > 0. { format!("{:.0}%", set.volume * 100.) } else { t::OFF.get().into() };
+    if slider(ui, r, t::CUE_VOLUME.get(), &mut set.volume, 0., &shown, pal) {
         p.playing = None;
         chime::start(set.sounds, set.volume);
     }
-    let r = setting(ui, "Som dos avisos", "", 240., true, pal);
-    let b = dropdown(ui, end_of(r.with_max_x(r.right() - 45.), 190., 34.), "Som dos avisos", chime::SETS[set.sounds].name, true);
+    let r = setting(ui, t::CUE_SOUND.get(), "", 240., true, pal);
+    let b = dropdown(ui, end_of(r.with_max_x(r.right() - 45.), 190., 34.), t::CUE_SOUND.get(), chime::SETS[set.sounds].name.get(), true);
     let mut sample = None;
     Popup::menu(&b).show(|ui| {
         for (i, s) in chime::SETS.iter().enumerate() {
             ui.horizontal(|ui| {
-                if choice(ui, i == set.sounds, s.name) {
+                if choice(ui, i == set.sounds, s.name.get()) {
                     set.sounds = i;
                     sample = Some(i);
                 }
-                if ui.add_enabled(set.volume > 0., egui::Button::new("Ouvir")).on_hover_text(s.about).clicked() {
+                if ui.add_enabled(set.volume > 0., egui::Button::new(t::LISTEN.get())).on_hover_text(s.about.get()).clicked() {
                     sample = Some(i);
                 }
             });
@@ -231,7 +265,7 @@ fn sounds(p: &mut Prefs, ui: &mut Ui, set: &mut Settings, pal: Palette) {
         ui,
         r.right_center() - vec2(16., 0.),
         if stop { Icon::Pause } else { Icon::Play },
-        if stop { "Parar" } else { "Ouvir os dois avisos" },
+        if stop { t::STOP.get() } else { t::PLAY_CUES.get() },
         pal.ink,
         pal.paper,
         set.volume > 0.,
@@ -250,22 +284,23 @@ fn sounds(p: &mut Prefs, ui: &mut Ui, set: &mut Settings, pal: Palette) {
         p.playing = (set.volume > 0.).then(|| (i, Instant::now() + long));
         ui.ctx().request_repaint_after(long + Duration::from_millis(20));
     }
-    section(ui, "Outros programas", pal);
-    let about = if set.hear[PC] { "Com o som do PC ligado, o áudio fica como está." } else { "O que acontece com a música e os vídeos." };
-    let r = setting(ui, "Durante o ditado", about, 182., false, pal);
-    let name = CHOICES.iter().find(|c| c.0 == set.during).map_or("", |c| c.2);
-    let b = dropdown(ui, end_of(r, 170., 34.), "Durante o ditado", name, true);
+    if !cfg!(windows) { return; }
+    section(ui, t::OTHER_APPS.get(), pal);
+    let about = if set.hear[PC] { t::KEEP_AUDIO.get() } else { t::MEDIA_HINT.get() };
+    let r = setting(ui, t::DURING.get(), about, 182., false, pal);
+    let name = CHOICES.iter().find(|c| c.0 == set.during).map_or("", |c| c.2.get());
+    let b = dropdown(ui, end_of(r, 170., 34.), t::DURING.get(), name, true);
     Popup::menu(&b).show(|ui| {
         for (how, _, name) in CHOICES {
-            if choice(ui, set.during == how, name) {
+            if choice(ui, set.during == how, name.get()) {
                 set.during = how;
             }
         }
     });
     if set.during == During::Lower {
-        let r = setting(ui, "Abaixar o volume para", "", 216., true, pal);
+        let r = setting(ui, t::LOWER_VOLUME.get(), "", 216., true, pal);
         let shown = format!("{:.0}%", set.share * 100.);
-        slider(ui, r, "Abaixar para", &mut set.share, 0.05, &shown, pal);
+        slider(ui, r, t::LOWER_TO.get(), &mut set.share, 0.05, &shown, pal);
     }
 }
 
@@ -318,7 +353,7 @@ fn pair(ui: &Ui, r: Rect, names: [&str; 2], second: &mut bool, pal: Palette) {
 fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
     const EACH: f32 = 72.0;
     if !fix::able() {
-        setting(ui, "Sem correção", "O processador deste PC não é compatível com os modelos de correção.", 0., false, pal);
+        setting(ui, t::NO_CORRECTION.get(), t::CPU_UNSUPPORTED.get(), 0., false, pal);
         return;
     }
     let c = slot(ui, EACH * (KINDS.len() + 2) as f32 + 12.0);
@@ -337,11 +372,11 @@ fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut
         (r, resp.clicked())
     };
     let doing = |about: String| match state {
-        State::Opening => "Abrindo o modelo...".into(),
+        State::Opening => t::OPENING_MODEL.get().into(),
         State::Failed(e) => e.clone(),
         _ => about,
     };
-    if line(ui, 0, "Sem correção", "Mantém a transcrição original do TinyASR.", active.is_none(), PAD).1 {
+    if line(ui, 0, t::NO_CORRECTION.get(), t::KEEP_TINY.get(), active.is_none(), PAD).1 {
         acts.push(Act::Fixer(models::NONE));
     }
     for (i, k) in KINDS.iter().enumerate() {
@@ -349,11 +384,11 @@ fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut
         let size = format!("{} MB", k.bytes.div_ceil(1_000_000));
         let going = fetch.filter(|f| f.key == k.key).map(|f| &f.stage);
         let (about, button) = match going {
-            Some(Stage::Getting(p)) => (format!("Baixando: {:.0}% de {size}", p * 100.0), "Cancelar".to_string()),
-            Some(Stage::Checking) => ("Conferindo o arquivo...".into(), "Cancelar".into()),
-            _ if here => (if on { doing(k.about.into()) } else { k.about.into() }, "Apagar".into()),
-            Some(Stage::Failed(e)) => (e.clone(), "Baixar".into()),
-            None => (k.about.into(), format!("Baixar {size}")),
+            Some(Stage::Getting(p)) => (t::fmt!("Baixando: {:.0}% de {size}", "Downloading {:.0}% of {size}", "Descargando el {:.0}% de {size}", "正在下载 {:.0}%（共 {size}）", p * 100.0), t::CANCEL.get().to_string()),
+            Some(Stage::Checking) => (t::VERIFYING.get().into(), t::CANCEL.get().into()),
+            _ if here => (if on { doing(k.about.get().into()) } else { k.about.get().into() }, t::DELETE.get().into()),
+            Some(Stage::Failed(e)) => (e.clone(), t::DOWNLOAD.get().into()),
+            None => (k.about.get().into(), t::fmt!("Baixar {size}", "Download {size}", "Descargar {size}", "下载 {size}")),
         };
         let (r, clicked) = line(ui, i + 1, k.name, &about, on, 130.0);
         if let Some(Stage::Getting(p)) = going {
@@ -375,15 +410,15 @@ fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut
     }
     let on = active == Some(models::FILE);
     let file = set.fixer_file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let about = file.clone().unwrap_or("Um arquivo .gguf que você já tem".into());
-    let (r, clicked) = line(ui, KINDS.len() + 1, "Outro modelo", &if on { doing(about) } else { about }, on, 130.0);
-    if small_button(ui, r, "Escolher", "Outro modelo", true, pal) {
+    let about = file.clone().unwrap_or(t::YOUR_FILE.get().into());
+    let (r, clicked) = line(ui, KINDS.len() + 1, t::OTHER_MODEL.get(), &if on { doing(about) } else { about }, on, 130.0);
+    if small_button(ui, r, t::CHOOSE.get(), t::OTHER_MODEL.get(), true, pal) {
         acts.push(Act::FixerFile);
     } else if clicked {
         acts.push(if file.is_some() { Act::Fixer(models::FILE) } else { Act::FixerFile });
     }
     ui.add_space(16.);
-    let about = "Os modelos vêm do Hugging Face. Depois do download, funcionam sem internet e sua voz fica no PC.";
+    let about = t::MODEL_PRIVACY.get();
     ui.add(egui::Label::new(text(about, SMALL, REGULAR, pal.quiet)).wrap());
 }
 

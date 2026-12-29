@@ -2,13 +2,16 @@
 //! ou, se a pessoa quiser, aparece embaixo do anel até ela terminar de falar.
 use crate::glass::{self, Pane};
 use crate::{aura, light};
-use ditado::behind::{Back, Behind, Glass, leave_out};
+use ditado::behind::{Back, Behind, Glass};
+#[cfg(windows)]
+use ditado::behind::leave_out;
 use ditado::glow::{Light, Look};
 use crate::design::*;
 use ditado::engine::{Phase, View};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ditado::ring::{Follower, Style, frame};
+#[cfg(windows)]
 use ditado::win;
 use eframe::egui::{self, text::LayoutJob, Color32, Pos2, Rect, Ui, Vec2, ViewportBuilder, ViewportId, pos2, vec2};
 
@@ -35,9 +38,12 @@ pub struct Strip {
     light: Light,
     shown: f32,
     last: Option<Instant>,
+    #[cfg(windows)]
     raised: Option<Instant>,
+    #[cfg(windows)]
     hwnd: Option<isize>,
     behind: Option<Behind>, // só existe depois que alguém liga o vidro
+    #[cfg(windows)]
     out: Option<bool>, // a janela já saiu das fotos da tela? com o vidro, precisa
     day: f32, // 1: o que está atrás é claro, e as letras ficam escuras
 }
@@ -72,10 +78,23 @@ impl Heard {
 /// A janela do anel existe sempre, fora da tela: abrir uma a cada Alt mostraria a animação do Windows e um fundo branco.
 pub fn show(s: &mut Strip, ctx: &egui::Context, now: Option<Heard>) {
     s.open = now.is_some();
+    #[cfg(unix)]
+    if !s.open {
+        s.voice = Follower::default();
+        s.light = Light::default();
+        s.said = Said::default();
+        s.shown = 0.0;
+        s.last = None;
+        return;
+    }
+    #[cfg(unix)]
+    let position = ctx.input(|i| [(i.viewport().monitor_size.unwrap_or_default().x - SIZE[0]).max(0.) / 2., -UP]);
+    #[cfg(windows)]
+    let position = [-4000.0, 0.0];
     let builder = ViewportBuilder::default()
         .with_title(NAME)
         .with_inner_size(SIZE)
-        .with_position([-4000.0, 0.0])
+        .with_position(position)
         .with_decorations(false)
         .with_transparent(true)
         .with_has_shadow(false)
@@ -85,9 +104,11 @@ pub fn show(s: &mut Strip, ctx: &egui::Context, now: Option<Heard>) {
         .with_always_on_top()
         .with_active(false);
     ctx.show_viewport_immediate(ViewportId::from_hash_of("faixa"), builder, |ui, _| {
+        #[cfg(windows)]
         if s.hwnd.is_none() {
             s.hwnd = win::find(NAME);
         }
+        #[cfg(windows)]
         if let Some(h) = s.hwnd {
             win::keep_inactive(h);
             win::bare(h);
@@ -109,6 +130,7 @@ pub fn show(s: &mut Strip, ctx: &egui::Context, now: Option<Heard>) {
             s.said = Said::default();
             s.shown = 0.0;
             s.last = None;
+            #[cfg(windows)]
             if let Some(b) = &s.behind {
                 b.rest();
             }
@@ -237,7 +259,11 @@ impl Strip {
             let bright = std::env::var("DITADO_FUNDO").is_ok_and(|v| v == "claro");
             b.seen.lock().unwrap().get_or_insert_with(|| glass::scene((SIZE[0] * px) as usize, ((SIZE[1] - UP) * px) as usize, bright));
         } else {
+            #[cfg(unix)]
+            return false;
+            #[cfg(windows)]
             let Some((h, true)) = self.hwnd.zip(self.out) else { return false };
+            #[cfg(windows)]
             b.ask(win::seen_area(h));
         }
         let seen = b.seen.lock().unwrap();

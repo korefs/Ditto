@@ -1,0 +1,21 @@
+
+* text=auto
+*.sh text eol=lf
+
+*.bin binary
+*.gif binary
+*.ico binary
+*.onnx binary
+*.png binary
+*.recipe binary
+*.ttf binary
+*.tzf binary
+*.wav binary
+
+*.glsl linguist-detectable=false
+*.html linguist-detectable=false
+*.ps1 linguist-detectable=false
+*.py linguist-detectable=false
+*.sh linguist-detectable=false
+/vendor/** linguist-vendored
+Cargo.lock linguist-generated

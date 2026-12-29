@@ -1,7 +1,9 @@
 //! Segurar o Alt da esquerda para falar. Alt+Tab, Alt+F4 e um toque rápido no Alt continuam como sempre;
 //! o AltGr (o da direita) fica de fora, porque digita símbolos.
 use crate::engine::{Cmd, Engine};
-use crate::win::{self, HiddenAlt, SENDING};
+use crate::win::{self, SENDING};
+#[cfg(windows)]
+use crate::win::HiddenAlt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Relaxed, SeqCst}};
 use std::time::{Duration, Instant};
 
@@ -72,35 +74,57 @@ pub fn touches() -> u32 {
 /// Falso em pausa: o Alt e o atalho de teclado não fazem nada, só os botões da janela.
 pub static LISTENS: AtomicBool = AtomicBool::new(true);
 
+/// A native Wayland window cannot target other applications via X11.
+pub fn available() -> bool {
+    #[cfg(target_os = "linux")]
+    return win::x11_window();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
 pub fn watch(engine: Engine) {
     std::thread::spawn(move || {
         let mut hold = Hold::default();
+        #[cfg(windows)]
         let mut hidden: Option<HiddenAlt> = None;
+        #[cfg(windows)]
         win::hurry();
         loop {
+            #[cfg(windows)]
             if hidden.as_ref().is_some_and(HiddenAlt::leaked) {
                 drop(hidden.take()); // primeiro sai o gancho antigo
                 hidden = hide(); // sem outro, vale o que o Windows diz do Alt
             }
+            #[cfg(windows)]
             let (alt, other) = match &mut hidden {
                 Some(h) => (h.held(), false),
                 None if LISTENS.load(Relaxed) => keys(),
                 None => (false, false),
             };
+            #[cfg(unix)]
+            let (alt, other) = if LISTENS.load(Relaxed) { keys() } else { (false, false) };
             match hold.step(alt, other, Instant::now()) {
                 Some(Step::Start) => engine.send(Cmd::Hold),
+                #[cfg(windows)]
                 Some(Step::Sure) => mask(),
+                #[cfg(windows)]
                 Some(Step::Own) => hidden = hide(),
+                #[cfg(unix)]
+                Some(Step::Sure | Step::Own) => {},
                 Some(Step::Stop) => engine.send(Cmd::Release),
                 Some(Step::Slip) => engine.send(Cmd::Slip),
                 None => {}
             }
+            #[cfg(windows)]
             if !alt {
                 hidden = None;
             }
             if TYPING.load(Relaxed) && !SENDING.load(SeqCst) && win::any_key() && !SENDING.load(SeqCst) {
                 TOUCHES.fetch_add(1, Relaxed);
             }
+            #[cfg(unix)]
+            std::thread::sleep(Duration::from_millis(10));
+            #[cfg(windows)]
             match &hidden {
                 Some(h) => h.wait(),
                 None => std::thread::sleep(Duration::from_millis(10)),
@@ -110,8 +134,11 @@ pub fn watch(engine: Engine) {
 }
 
 #[cfg(not(feature = "teste"))]
-use crate::win::{alt_keys as keys, mask_alt as mask};
+use crate::win::alt_keys as keys;
+#[cfg(all(windows, not(feature = "teste")))]
+use crate::win::mask_alt as mask;
 #[cfg(not(feature = "teste"))]
+#[cfg(windows)]
 fn hide() -> Option<HiddenAlt> {
     HiddenAlt::new()
 }
@@ -129,10 +156,12 @@ fn keys() -> (bool, bool) {
     if real() { crate::win::alt_keys() } else { (k & 1 != 0, k & 2 != 0) }
 }
 #[cfg(feature = "teste")]
+#[cfg(windows)]
 fn hide() -> Option<HiddenAlt> {
     if real() { HiddenAlt::new() } else { None }
 }
 #[cfg(feature = "teste")]
+#[cfg(windows)]
 fn mask() {
     if real() {
         crate::win::mask_alt()

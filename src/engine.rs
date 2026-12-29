@@ -1,4 +1,5 @@
 //! Ouve e transcreve. Uma thread grava ao vivo, outra transcreve arquivos; a janela só manda e desenha o `View`.
+use crate::i18n as t;
 use crate::behind::{Back, Glass};
 use crate::chime;
 use crate::fix::{self, Take};
@@ -23,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, lid};
 
-pub const LANGS: [(&str, &str); 4] = [("pt", "Português"), ("en", "Inglês"), ("es", "Espanhol"), ("it", "Italiano")];
+pub const LANGS: [(&str, t::Label); 4] = [("pt", t::PORTUGUESE), ("en", t::ENGLISH), ("es", t::SPANISH), ("it", t::ITALIAN)];
 
 /// As duas fontes de som.
 pub const MIC: usize = 0;
@@ -156,7 +157,7 @@ static VAD: &[u8] = include_bytes!("../models/silero_vad.onnx");
 static LID: &[u8] = include_bytes!("../models/tinylid.bin");
 
 pub fn load_models() -> Result<Models, String> {
-    let mut m = Models::load(Files { asr: ASR, vad: VAD }).map_err(|e| format!("Não consegui abrir o modelo: {e}"))?;
+    let mut m = Models::load(Files { asr: ASR, vad: VAD }).map_err(|e| t::fmt!("Não consegui abrir o modelo: {e}", "Could not open the model: {e}", "No se pudo abrir el modelo: {e}", "无法打开模型：{e}"))?;
     m.set_threads(threads());
     Ok(m)
 }
@@ -205,7 +206,7 @@ impl Engine {
             lock(&view).phase = Phase::Idle;
             wake();
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recorder(m, &view, &lib, &rx, &wake))).is_err() {
-                broken("O reconhecimento parou por um erro interno. Feche e abra o programa".into());
+                broken(t::RESTART.get().into());
             }
         });
         e
@@ -221,7 +222,7 @@ impl Engine {
         let key = v.next_key;
         v.next_key += 1;
         let old = id.as_ref().and_then(|id| v.items.iter().find(|i| i.id == *id)).map(|i| i.title.clone());
-        let name = old.unwrap_or_else(|| path.file_stem().map_or("Arquivo".into(), |s| s.to_string_lossy().into_owned()));
+        let name = old.unwrap_or_else(|| path.file_stem().map_or(t::FILE.get().into(), |s| s.to_string_lossy().into_owned()));
         v.jobs.push(Job { key, path, name, id, lang, state: JobState::Waiting });
         drop(v);
         let _ = self.work.send(());
@@ -264,7 +265,7 @@ fn recorder(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>,
         if let Some(t) = &mut typist {
             let r = match t.step() {
                 Ok(false) if win::front() == t.target => continue, // só uma tecla apertada
-                Ok(false) => Err("Você trocou de janela. O texto completo ficou salvo aqui"),
+                Ok(false) => Err(t::CHANGED_WINDOW.get()),
                 r => r,
             };
             typist = None;
@@ -346,18 +347,18 @@ impl Source<'_> {
     }
 }
 
-const NAMES: [&str; 2] = ["O microfone", "O som do PC"];
+const NAMES: [t::Label; 2] = [t::MIC_NAME, t::PC_NAME];
 /// Quanto se espera pela correção depois de parar. Passou disso, vai o texto do TinyASR.
 const PATIENCE: Duration = Duration::from_secs(6);
-const KEPT: &str = "A digitação está desligada: o texto vai ficar só no Ditto";
-const QUIET: &str = "Não chega som. O microfone está mudo ou é outro?";
+const KEPT: t::Label = t::HISTORY_ONLY;
+const QUIET: t::Label = t::SILENT;
 
 /// Uma gravação, do início ao fim: o que foi salvo e, se só o microfone foi ouvido, o texto para digitar.
 /// `None`: descartada, ou ninguém falou. `next`: o que a pessoa pediu enquanto a correção terminava.
 #[allow(clippy::too_many_arguments)]
 fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, held: bool, typist: &mut Option<Typist>, next: &mut Option<Cmd>) -> Result<Option<(Item, Option<String>)>, String> {
     let set = lock(view).settings.clone();
-    std::fs::create_dir_all(&lib.dir).map_err(|e| format!("Não consegui criar a pasta {}: {e}", lib.dir.display()))?;
+    std::fs::create_dir_all(&lib.dir).map_err(|e| t::fmt!("Não consegui criar a pasta {}: {e}", "Could not create folder {}: {e}", "No se pudo crear la carpeta {}: {e}", "无法创建文件夹 {}：{e}", lib.dir.display()))?;
     let when = win::now();
     let id = lib.new_id(when);
     let path = lib.dir.join(format!("{id}.wav"));
@@ -390,7 +391,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
     if src.iter().all(Option::is_none) {
         return Err(why);
     }
-    let mut mix = Mix::create(&path).map_err(|e| format!("Não consegui gravar em {}: {e}", lib.dir.display()))?;
+    let mut mix = Mix::create(&path).map_err(|e| t::fmt!("Não consegui gravar em {}: {e}", "Could not record in {}: {e}", "No se pudo grabar en {}: {e}", "无法录制到 {}：{e}", lib.dir.display()))?;
 
     let mut done: Vec<Sentence> = Vec::new();
     let mut take = matches!(lock(view).fixer, fix::State::On | fix::State::Opening).then(|| Take::new(&set.lang));
@@ -401,6 +402,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
     let mut shown = (usize::MAX, false);
     let mut last_turn = Instant::now();
     let mut seen = false;
+    #[cfg(windows)]
     let mut others: Option<quiet::Hold> = None;
     loop {
         // com o Alt, a janela só fica sabendo quando é ditado mesmo, e não um Alt+Tab
@@ -409,7 +411,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
             let mut v = lock(view);
             // sem isto a pessoa fala, nada é escrito e ela não sabe por quê
             let mute = !v.settings.type_out && win::can_type(win::front());
-            (v.phase, v.note) = (Phase::Listening, mute.then(|| (KEPT.to_string(), Instant::now())));
+            (v.phase, v.note) = (Phase::Listening, mute.then(|| (KEPT.get().to_string(), Instant::now())));
             v.now = Some(Now { since, paras: Vec::new(), open: Vec::new(), level: [0.0; 2], wave: Vec::new(), hz: 48_000 });
             if !why.is_empty() {
                 v.say(std::mem::take(&mut why));
@@ -421,10 +423,12 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         while let Ok(c) = cmds.try_recv() {
             match c {
                 Cmd::Cancel => {
-                    drop((src, mix, others));
+                    #[cfg(windows)]
+                    drop(others);
+                    drop((src, mix));
                     chime::stop(set.sounds, set.volume);
                     win::trash(&[path]);
-                    lock(view).say("Gravação descartada");
+                    lock(view).say(t::DISCARDED.get());
                     return Ok(None);
                 }
                 // soltou e apertou de novo antes de parar: é a mesma fala
@@ -443,7 +447,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         // o PC dormiu: o que foi dito até ali já está guardado
         if last_turn.elapsed() > Duration::from_secs(20) {
             stop_at = stop_at.or(Some(Instant::now()));
-            lock(view).say("O PC dormiu, então a gravação parou ali");
+            lock(view).say(t::SLEEP.get());
         }
         last_turn = Instant::now();
         let stopping = stop_at.is_some_and(|t| Instant::now() >= t);
@@ -451,6 +455,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         // ligar e desligar fontes no meio, e reabrir a que caiu
         let want = wanted();
         // ouvindo o som do PC, abaixar os outros programas abaixaria o que se quer transcrever
+        #[cfg(windows)]
         if stopping || want[PC] {
             others = None;
         } else if seen && others.is_none() && set.during != During::Nothing {
@@ -490,7 +495,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
                 Audio::Lost => {
                     done.extend(src[p.side].take().map_or(Vec::new(), |s| s.live.finish()));
                     retry[p.side] = Instant::now() + Duration::from_millis(500);
-                    lock(view).say(format!("{} caiu, tentando de novo", NAMES[p.side]));
+                    lock(view).say(t::fmt!("{} caiu, tentando de novo", "{} disconnected. Retrying…", "{} se desconectó. Reintentando…", "{}已断开。正在重试…", NAMES[p.side].get()));
                 }
             }
         }
@@ -557,14 +562,14 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
                 n.paras = p;
             }
         }
-        let quiet = v.note.as_ref().is_some_and(|n| n.0 == QUIET);
-        if want == [true, false] && loudest < 0.001 && since.elapsed() > Duration::from_secs(5) && v.note.as_ref().is_none_or(|n| n.0 == KEPT) {
-            v.say(QUIET);
+        let quiet = v.note.as_ref().is_some_and(|n| n.0 == QUIET.get());
+        if want == [true, false] && loudest < 0.001 && since.elapsed() > Duration::from_secs(5) && v.note.as_ref().is_none_or(|n| n.0 == KEPT.get()) {
+            v.say(QUIET.get());
         } else if quiet && loudest >= 0.001 {
             v.note = None;
         }
         if mix.failed && v.note.is_none() {
-            v.say("Não consigo gravar o som: o disco está cheio? O texto continua");
+            v.say(t::DISK_AUDIO.get());
         }
         drop(v);
         wake();
@@ -582,7 +587,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         win::trash(&[path]);
         let mut v = lock(view);
         if v.note.is_none() {
-            v.say("Não ouvi nenhuma fala");
+            v.say(t::NO_SPEECH.get());
         }
         return Ok(None);
     }
@@ -610,24 +615,24 @@ fn listen(side: usize, mic: Option<&str>, opened: u32, tx: Sender<Packet>, view:
     let (dev, cfg) = if side == MIC {
         let chosen = mic.and_then(|id| host.device_by_id(&id.parse().ok()?));
         if mic.is_some() && chosen.is_none() {
-            lock(view).say("O microfone escolhido sumiu; usando o padrão do Windows");
+            lock(view).say(t::MIC_LOST.get());
         }
-        let d = chosen.or_else(|| host.default_input_device()).ok_or("Nenhum microfone encontrado")?;
+        let d = chosen.or_else(|| host.default_input_device()).ok_or(t::MIC_MISSING.get())?;
         let c = d.default_input_config();
         (d, c)
     } else {
-        let d = host.default_output_device().ok_or("Nenhuma saída de som encontrada")?;
+        let d = host.default_output_device().ok_or(t::OUTPUT_MISSING.get())?;
         let c = d.default_output_config();
         (d, c)
     };
-    let fail = |e: cpal::Error| format!("{} não abriu: {e}", NAMES[side]);
+    let fail = |e: cpal::Error| t::fmt!("{} não abriu: {e}", "Could not open {}: {e}", "No se pudo abrir {}: {e}", "无法打开{}：{e}", NAMES[side].get());
     let cfg = cfg.map_err(fail)?;
     let rate = cfg.sample_rate();
     let stream = match cfg.sample_format() {
         SampleFormat::F32 => build::<f32>(&dev, cfg, side, opened, tx),
         SampleFormat::I16 => build::<i16>(&dev, cfg, side, opened, tx),
         SampleFormat::I32 => build::<i32>(&dev, cfg, side, opened, tx),
-        f => return Err(format!("{} usa um formato que não conheço: {f}", NAMES[side])),
+        f => return Err(t::fmt!("{} usa um formato que não conheço: {f}", "{} uses an unsupported format: {f}", "{} usa un formato no compatible: {f}", "{}使用了不支持的格式：{f}", NAMES[side].get())),
     }
     .map_err(fail)?;
     stream.play().map_err(fail)?;
@@ -689,7 +694,7 @@ fn transcriber(models: &Models, view: &Shared, lib: &Library, more: &Receiver<()
                 });
             }
             let run = std::panic::AssertUnwindSafe(|| transcribe(models, lid.as_ref(), view, lib, &job, wake));
-            let r = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("A transcrição parou por um erro interno".into()));
+            let r = std::panic::catch_unwind(run).unwrap_or_else(|_| Err(t::TRANSCRIPTION_ERROR.get().into()));
             let mut v = lock(view);
             match r {
                 Ok(Some(item)) => {
@@ -738,7 +743,7 @@ fn transcribe(models: &Models, lid: Option<&lid::Model>, view: &Shared, lib: &Li
     let mut sound = Sound::open(&job.path, 0.0, RATE as u32, 1, 1.0)?;
     let mut x = sound.read(TASTE);
     if x.is_empty() {
-        return Err("Não consegui abrir: não parece ter áudio".into());
+        return Err(t::BAD_MEDIA.get().into());
     }
     let chosen = lock(view).settings.lang.clone();
     let heard = || lid?.detect(&x, &models.langs()).filter(|l| l.1 >= 0.6).map(|l| l.0);
@@ -767,7 +772,7 @@ fn transcribe(models: &Models, lid: Option<&lid::Model>, view: &Shared, lib: &Li
         x = sound.read(10 * RATE as usize);
     }
     if done.is_empty() {
-        return Err("Não ouvi nenhuma fala neste arquivo".into());
+        return Err(t::NO_SPEECH_FILE.get().into());
     }
     let secs = read as f64 / RATE as f64;
     let paras = paragraphs(done, false);

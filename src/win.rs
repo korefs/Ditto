@@ -1,4 +1,5 @@
 //! O que precisa falar direto com o Windows: digitar no programa ativo e não roubar o foco dele.
+use crate::i18n as t;
 use crate::library::When;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -144,7 +145,7 @@ pub fn open_at_login(on: bool) -> Result<(), String> {
         } else {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(RUN_NAME).as_ptr())
         };
-        if r == 0 || !on && r == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err("O Windows não deixou mudar isso".into()) }
+        if r == 0 || !on && r == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(t::LOGIN_ERROR.get().into()) }
     }
 }
 
@@ -425,7 +426,7 @@ pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
     let ok = send(&keys);
     std::thread::sleep(Duration::from_millis(4));
     SENDING.store(false, SeqCst);
-    if ok { Ok(()) } else { Err("O Windows bloqueou a digitação nesse programa. O texto fica salvo no Ditto") }
+    if ok { Ok(()) } else { Err(t::TYPE_BLOCKED.get()) }
 }
 
 /// Tira tudo que o Windows desenha em volta: moldura, sombra e botão de fechar. Só fica o que nós pintamos.

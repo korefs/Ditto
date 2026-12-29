@@ -1,4 +1,5 @@
 //! O ícone perto do relógio. Com ele, minimizar tira a janela da barra de tarefas; clicar nele traz de volta.
+use crate::i18n as t;
 use crate::hold::LISTENS;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
@@ -15,7 +16,7 @@ const PAUSE: usize = 2;
 const QUIT: usize = 3;
 
 static WANTED: AtomicBool = AtomicBool::new(false);
-/// Verdadeiro depois de "Sair": aí fechar é fechar mesmo.
+/// Verdadeiro depois de t::QUIT.get(): aí fechar é fechar mesmo.
 static LEAVING: AtomicBool = AtomicBool::new(false);
 static PLACED: AtomicBool = AtomicBool::new(false);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
@@ -159,7 +160,7 @@ fn place(w: HWND) {
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         d.uCallbackMessage = CLICKED;
         d.hIcon = ICON.load(SeqCst) as _;
-        let tip = if LISTENS.load(SeqCst) { "Ditto: segure Alt e fale" } else { "Ditto, em pausa" };
+        let tip = if LISTENS.load(SeqCst) { t::TRAY_LISTENING.get() } else { t::TRAY_PAUSED.get() };
         for (to, from) in d.szTip.iter_mut().zip(wide(tip)) {
             *to = from;
         }
@@ -208,8 +209,8 @@ fn menu(w: HWND) {
     // SAFETY: o menu nasce e morre aqui.
     unsafe {
         let m = CreatePopupMenu();
-        let pause = if LISTENS.load(SeqCst) { "Pausar" } else { "Voltar a ouvir" };
-        for (id, name) in [(OPEN, "Abrir o Ditto"), (PAUSE, pause), (0, ""), (QUIT, "Sair")] {
+        let pause = if LISTENS.load(SeqCst) { t::PAUSE.get() } else { t::RESUME.get() };
+        for (id, name) in [(OPEN, t::OPEN_DITTO.get()), (PAUSE, pause), (0, ""), (QUIT, t::QUIT.get())] {
             AppendMenuW(m, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, wide(name).as_ptr());
         }
         SetMenuDefaultItem(m, OPEN as u32, 0);

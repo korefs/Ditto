@@ -6,12 +6,12 @@ Quem passar o programa para outra pessoa precisa oferecer também o código dele
 | Parte | De quem | Licença |
 | --- | --- | --- |
 | Motor e modelo de voz TinyASR | huggingface.co/TelegramMessenger/TinyASR | GPL-3.0-or-later |
-| Visual: medidas, cores e a linha que mexe com a voz | Vein, github.com/AidenGeunGeun/Vein | MIT |
 | Anel de voz: movimento, cores e camadas de luz | Voice Ring 0.2.0, de Jakub Antalik, github.com/Jakubantalik/Libraries.dev | MIT |
 | Luz que desce com a voz: movimento, cores, camadas e pontilhado | Voice Glow 0.5.0, de Jakub Antalik, github.com/Jakubantalik/Libraries.dev | MIT |
 | Vidro: como ele entorta, borra e brilha | LiquidGlass 1.0.3, de ybouane, github.com/ybouane/liquidglass | MIT |
 | Sons de começar e parar, e o jeito de abaixar os outros programas | Hex, de Christopher Langton, github.com/anomalyco/hex | MIT |
 | Motor da correção | transcribe.cpp 0.6.0, github.com/handy-computer/transcribe.cpp, com ggml e miniz | MIT |
+| Noto Sans SC (subconjunto da interface) | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) | [SIL OFL 1.1](assets/NotoSansSC-OFL.txt) |
 | Letra Pretendard | github.com/orioncactus/pretendard | SIL OFL 1.1 |
 | Detector de fala Silero VAD | github.com/snakers4/silero-vad | MIT |
 | Dados de treino do TinyASR | YODAS v3 (ESPnet), huggingface.co/datasets/espnet/yodas3 | CC BY 3.0 |
@@ -34,7 +34,6 @@ O arquivo do Parakeet PT-BR é de outro motor. O Ditto o remonta no PC de quem b
 
 ## Partes sob a licença MIT
 
-- **Vein**: Copyright (c) 2026 Aiden Kim
 - **Voice Ring e Voice Glow**: Copyright (c) 2026 Jakub Antalik
 - **Hex**: Copyright (c) 2026 Christopher Langton
 - **LiquidGlass 1.0.3**: Copyright (c) ybouane. O autor declara a licença MIT no README e no pacote (campo "license": "MIT"), sem publicar um arquivo de licença à parte.

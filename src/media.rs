@@ -1,26 +1,39 @@
 //! Abre qualquer áudio ou vídeo pelo ffmpeg.
+use crate::i18n as t;
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+#[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// O ffmpeg ao lado do programa, o do Chocolatey sem o atalho dele (que deixaria um processo solto), ou o do PATH.
+#[cfg(windows)]
 fn ffmpeg() -> PathBuf {
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ffmpeg.exe")));
     let choco = PathBuf::from(r"C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin\ffmpeg.exe");
     beside.into_iter().chain([choco]).find(|p| p.is_file()).unwrap_or("ffmpeg".into())
 }
 
+#[cfg(unix)]
+fn ffmpeg() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("ffmpeg")));
+    beside.into_iter().chain([PathBuf::from("/opt/homebrew/bin/ffmpeg"), PathBuf::from("/usr/local/bin/ffmpeg")])
+        .find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("ffmpeg"))
+}
+
 fn command() -> Command {
     let mut c = Command::new(ffmpeg());
     // só arquivos: uma lista de reprodução não pode ir buscar nada na internet
-    c.creation_flags(NO_WINDOW).args(["-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe"]).stdin(Stdio::null());
+    #[cfg(windows)]
+    c.creation_flags(NO_WINDOW);
+    c.args(["-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe"]).stdin(Stdio::null());
     c
 }
 
-const MISSING: &str = "Falta o ffmpeg para abrir áudio e vídeo";
+const MISSING: t::Label = t::FFMPEG_MISSING;
 
 /// Quantos segundos tem o arquivo.
 pub fn seconds(path: &Path) -> Option<f64> {
@@ -38,7 +51,7 @@ pub struct Sound {
 impl Sound {
     pub fn open(path: &Path, from: f64, rate: u32, channels: u16, speed: f64) -> Result<Sound, String> {
         if !path.is_file() {
-            return Err("O arquivo de áudio não está mais lá".into());
+            return Err(t::AUDIO_MISSING.get().into());
         }
         let mut c = command();
         c.args(["-loglevel", "quiet", "-ss", &format!("{from:.3}"), "-i"]).arg(path);
@@ -47,7 +60,7 @@ impl Sound {
             c.args(["-af", &format!("atempo={speed}")]);
         }
         c.args(["-ac", &channels.to_string(), "-ar", &rate.to_string(), "-f", "f32le", "pipe:1"]);
-        let child = c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| MISSING)?;
+        let child = c.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| MISSING.get())?;
         Ok(Sound { child })
     }
 

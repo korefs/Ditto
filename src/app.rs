@@ -1,24 +1,31 @@
 //! Janela principal, histórico, atalhos e preferências do Ditto.
+use ditado::i18n as t;
 use crate::design::*;
 use crate::prefs::{self, Prefs};
 use crate::{page, strip};
 use crate::waveform::Waveform;
 mod sidebar;
+mod welcome;
 use ditado::engine::{self, Cmd, Engine, JobState, LANGS, MIC, PC, Phase, Settings, Shared, View, lock};
 use ditado::library::{Found, Item, Library, search};
-use ditado::hold::LISTENS;
+use ditado::hold::{self, LISTENS};
 use ditado::fix;
 use ditado::models::{self, Kind};
 use ditado::player::Player;
-use ditado::quiet::{self, CHOICES};
+use ditado::quiet::CHOICES;
+#[cfg(windows)]
+use ditado::quiet;
 use ditado::behind::{BACKS, Back, Glass};
 use ditado::glow::{Look, MINE, PALETTES};
 use ditado::ring::STYLES;
-use ditado::{chime, tray};
+use ditado::chime;
+#[cfg(windows)]
+use ditado::tray;
 use ditado::win;
 use eframe::egui::{self, Align2, Key, Popup, Rect, Sense, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -27,6 +34,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// O primeiro que estiver livre. Ctrl+Alt+Espaço fica de fora: outros programas já o usam.
+#[cfg(target_os = "macos")]
+const HOTKEYS: [(&str, Code); 3] = [("Ctrl+Option+D", Code::KeyD), ("Ctrl+Option+J", Code::KeyJ), ("Ctrl+Option+F8", Code::F8)];
+#[cfg(not(target_os = "macos"))]
 const HOTKEYS: [(&str, Code); 3] = [("Ctrl+Alt+D", Code::KeyD), ("Ctrl+Alt+J", Code::KeyJ), ("Ctrl+Alt+F8", Code::F8)];
 
 #[derive(Clone, Hash, PartialEq, Debug)]
@@ -61,6 +71,7 @@ pub enum Act {
     Find(bool),
     Prefs(bool),
     Listen(bool),
+    #[cfg(windows)]
     Say(String),
     Fixer(&'static str),
     FixerFile,
@@ -75,6 +86,7 @@ pub struct App {
     pub player: Player,
     pub hotkey: Option<&'static str>,
     _hotkeys: Option<GlobalHotKeyManager>, // o atalho vale enquanto isto existir
+    #[cfg(windows)]
     hwnd: isize,
     pub(crate) mics: Vec<(String, String)>,
     pub sel: Sel,
@@ -91,6 +103,7 @@ pub struct App {
     pub copied: Option<Instant>,
     pub waveform: Waveform,
     pub prefs: Prefs,
+    offer_cohere: bool,
     pub strip: strip::Strip,
     was_live: bool,
     was_focused: bool,
@@ -99,8 +112,12 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        setup(&cc.egui_ctx);
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let mut prefs = Prefs::default();
+        prefs.language = get("ui-language").and_then(|l| t::LANGUAGES.into_iter().find(|lang| lang.code() == l));
+        t::select(prefs.language);
+        prefs.updates.load(get);
+        setup(&cc.egui_ctx);
         // a língua é guardada desde a primeira versão: sem ela, é a primeira vez que o Ditto abre
         let first = get("lingua").is_none();
         // quem começa agora vê escuro; quem já usava e nunca escolheu continua com o do Windows
@@ -111,7 +128,7 @@ impl App {
         // até a 0.7.0 o texto no alto vinha desligado, e um clique sem querer calava a digitação: uma vez só, os dois voltam ao normal
         let new = get("texto-no-alto-1").is_none();
         let settings = Settings {
-            lang: get("lingua").filter(|l| LANGS.iter().any(|x| x.0 == l)).unwrap_or("pt".into()),
+            lang: get("lingua").filter(|l| LANGS.iter().any(|x| x.0 == l)).unwrap_or_else(|| t::current().initial_dictation().into()),
             mic: get("microfone").filter(|m| !m.is_empty()),
             // o som do PC começa sempre desligado: com ele o ditado não digita, e é fácil esquecer ligado
             hear: [true, false],
@@ -148,10 +165,14 @@ impl App {
             open_listening: get("abrir-ouvindo").is_none_or(|v| v == "true"),
             tray: get("bandeja").is_none_or(|v| v == "true"),
         };
-        LISTENS.store(settings.open_listening, Relaxed);
+        #[cfg(unix)]
+        win::set_main_window(cc);
+        let offer_cohere = welcome::offer(first);
+        LISTENS.store(hold::available() && !offer_cohere && settings.open_listening, Relaxed);
+        #[cfg(windows)]
         quiet::watch(win::data_dir().join("volumes.txt"));
         let dir = std::env::var_os("DITADOS_DIR").map(PathBuf::from);
-        let dir = dir.unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Ditados"));
+        let dir = dir.unwrap_or_else(|| PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join("Ditados"));
         let lib = Library { dir };
         let items = lib.load();
         let sel = items.first().map_or(Sel::None, |i| Sel::Item(i.id.clone()));
@@ -159,19 +180,25 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let engine = Engine::start(view.clone(), lib, move || ctx.request_repaint());
 
-        let hwnd = match cc.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
-            _ => 0,
+        #[cfg(windows)]
+        let hwnd = {
+            let hwnd = match cc.window_handle().map(|h| h.as_raw()) {
+                Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+                _ => 0,
+            };
+            win::round_corners(hwnd);
+            win::fit(hwnd);
+            if std::env::args().any(|a| a == win::MINIMIZED) {
+                tray::cloak(hwnd, true); // `logic` tira, quando ela já estiver minimizada
+            }
+            let wake = cc.egui_ctx.clone();
+            let on = lock(&view).settings.tray;
+            tray::watch(hwnd, on, move || wake.request_repaint());
+            hwnd
         };
-        win::round_corners(hwnd);
-        win::fit(hwnd);
-        if std::env::args().any(|a| a == win::MINIMIZED) {
-            tray::cloak(hwnd, true); // `logic` tira, quando ela já estiver minimizada
+        if hold::available() {
+            hold::watch(engine.clone());
         }
-        let wake = cc.egui_ctx.clone();
-        let on = lock(&view).settings.tray;
-        tray::watch(hwnd, on, move || wake.request_repaint());
-        ditado::hold::watch(engine.clone());
         let (e, ctx) = (engine.clone(), cc.egui_ctx.clone());
         GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
             if ev.state() == HotKeyState::Pressed && LISTENS.load(Relaxed) {
@@ -179,13 +206,13 @@ impl App {
                 ctx.request_repaint();
             }
         }));
-        let hotkeys = GlobalHotKeyManager::new().ok();
+        let hotkeys = if hold::available() { GlobalHotKeyManager::new().ok() } else { None };
         let hotkey = hotkeys.as_ref().and_then(|m| {
             let free = |k: &&(&str, Code)| m.register(HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), k.1)).is_ok();
             HOTKEYS.iter().find(free).map(|k| k.0)
         });
-        if hotkey.is_none() {
-            lock(&view).say("Outros programas já usam o Ctrl+Alt+D; segure o Alt ou use o botão");
+        if hold::available() && hotkey.is_none() {
+            lock(&view).say(t::KEY_BUSY.with_key());
         }
         let mut player = Player::default();
         player.speed = get("velocidade").and_then(|s| s.parse().ok()).filter(|&s: &usize| s < ditado::player::SPEEDS.len()).unwrap_or(0);
@@ -195,6 +222,7 @@ impl App {
             player,
             hotkey,
             _hotkeys: hotkeys,
+            #[cfg(windows)]
             hwnd,
             mics: engine::mics(),
             sel,
@@ -210,7 +238,8 @@ impl App {
             scroll_to: None,
             copied: None,
             waveform: Waveform::default(),
-            prefs: Prefs::default(),
+            prefs,
+            offer_cohere,
             strip: strip::Strip::default(),
             was_live: false,
             was_focused: true,
@@ -235,9 +264,11 @@ impl App {
                 self.prefs.turn(on);
             }
             Act::Listen(on) => {
-                LISTENS.store(on, Relaxed);
+                LISTENS.store(hold::available() && on, Relaxed);
+                #[cfg(windows)]
                 tray::sync();
             }
+            #[cfg(windows)]
             Act::Say(s) => lock(&self.view).say(s),
             Act::Fixer(key) => {
                 let mut v = lock(&self.view);
@@ -247,7 +278,7 @@ impl App {
             Act::FixerFile => {
                 let (view, ctx) = (self.view.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    let d = rfd::FileDialog::new().set_title("Escolher um modelo de correção").add_filter("Modelo de voz (.gguf)", &["gguf"]);
+                    let d = rfd::FileDialog::new().set_title(t::CHOOSE_CORRECTION.get()).add_filter(t::VOICE_FILE.get(), &["gguf"]);
                     if let Some(p) = d.pick_file() {
                         let mut v = lock(&view);
                         (v.settings.fixer, v.settings.fixer_file) = (models::FILE.into(), Some(p));
@@ -281,7 +312,7 @@ impl App {
                 let (tx, ctx) = (self.opened.0.clone(), ctx.clone());
                 std::thread::spawn(move || {
                     let kinds = ["mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "wma", "mp4", "mkv", "mov", "webm", "avi"];
-                    let d = rfd::FileDialog::new().set_title("Abrir áudio ou vídeo").add_filter("Áudio e vídeo", &kinds).add_filter("Todos os arquivos", &["*"]);
+                    let d = rfd::FileDialog::new().set_title(t::OPEN_MEDIA.get()).add_filter(t::MEDIA.get(), &kinds).add_filter(t::ALL_FILES.get(), &["*"]);
                     let _ = tx.send(d.pick_files().unwrap_or_default());
                     ctx.request_repaint();
                 });
@@ -330,7 +361,7 @@ impl App {
                             let at = v.items.iter().position(|i| i.id == id).unwrap_or(0);
                             v.items.retain(|i| i.id != id);
                             self.sel = v.items.get(at.min(v.items.len().saturating_sub(1))).map_or(Sel::None, |i| Sel::Item(i.id.clone()));
-                            v.say("Foi para a Lixeira do Windows");
+                            v.say(t::TRASHED.get());
                         }
                         Err(e) => v.say(e),
                     }
@@ -342,7 +373,7 @@ impl App {
                     Some(a) => {
                         self.engine.add(a, Some(id), Some(lang.into()));
                     }
-                    None => say(Err("Esta gravação não tem áudio".into())),
+                    None => say(Err(t::NO_AUDIO.get().into())),
                 }
             }
             Act::Copy(id, times) => {
@@ -536,9 +567,9 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));
         }
         for (i, which, name, cmd) in [
-            (0.0, Icon::Close, "Fechar", ViewportCommand::Close),
-            (1.0, if max { Icon::Restore } else { Icon::Maximize }, if max { "Restaurar" } else { "Maximizar" }, ViewportCommand::Maximized(!max)),
-            (2.0, Icon::Minimize, "Minimizar", ViewportCommand::Minimized(true)),
+            (0.0, Icon::Close, t::CLOSE.get(), ViewportCommand::Close),
+            (1.0, if max { Icon::Restore } else { Icon::Maximize }, if max { t::RESTORE.get() } else { t::MAXIMIZE.get() }, ViewportCommand::Maximized(!max)),
+            (2.0, Icon::Minimize, t::MINIMIZE.get(), ViewportCommand::Minimized(true)),
         ] {
             if icon_button(ui, pos2(all.right() - 26.0 - 34.0 * i, all.top() + TOP / 2.0), which, name, pal.quiet, pal.paper, true).clicked() {
                 ctx.send_viewport_cmd(cmd);
@@ -571,17 +602,18 @@ impl App {
     fn switches(&mut self, ui: &mut Ui, right: f32, y: f32, v: &mut View, pal: Palette, acts: &mut Vec<Act>) {
         let hear = v.settings.hear;
         let live = v.now.is_some();
-        let speaker = right - ICON / 2.0;
+        let speaker = right - ICON / 2.0 + if cfg!(windows) { 0. } else { ICON };
         let arrow = speaker - ICON / 2.0 - 8.0;
         let mic = arrow - 6.0 - ICON / 2.0;
-        for (side, x, on, off, name) in [(MIC, mic, Icon::Mic, Icon::MicOff, "Microfone"), (PC, speaker, Icon::Speaker, Icon::SpeakerOff, "Som do PC")] {
+        for (side, x, on, off, name) in [(MIC, mic, Icon::Mic, Icon::MicOff, t::MICROPHONE.get()), (PC, speaker, Icon::Speaker, Icon::SpeakerOff, t::PC_AUDIO.get())] {
+            if side == PC && !cfg!(windows) { continue; }
             // um dos dois fica sempre ligado: alguma coisa tem de ser ouvida
             let alone = hear[side] && !hear[1 - side];
             let tip = match (hear[side], alone) {
-                (true, true) => format!("{name} ligado. Para desligar, ligue o outro antes"),
-                (true, false) => format!("{name} ligado"),
-                (false, _) if side == PC => "Som do PC desligado. Ligue para transcrever também o que toca aqui (reunião, vídeo)".into(),
-                (false, _) => format!("{name} desligado"),
+                (true, true) => t::fmt!("{name} ligado. Para desligar, ligue o outro antes", "{name} is on. Enable the other source before turning this one off.", "{name} en uso. Activa la otra fuente antes de apagar esta.", "{name}已开启。请先开启另一个音源。"),
+                (true, false) => t::fmt!("{name} ligado", "{name} is on", "{name} en uso", "{name}已开启"),
+                (false, _) if side == PC => t::PC_OFF.get().into(),
+                (false, _) => t::fmt!("{name} desligado", "{name} is off", "{name} sin usar", "{name}已关闭"),
             };
             let color = if hear[side] { pal.ink } else { pal.quiet };
             if icon_button(ui, pos2(x, y), if hear[side] { on } else { off }, &tip, color, pal.paper, true).clicked() && !alone {
@@ -589,23 +621,23 @@ impl App {
             }
         }
         let r = Rect::from_center_size(pos2(arrow, y), vec2(14.0, ICON));
-        let open = hot(ui, r, if live { "" } else { "Escolher o microfone" }, !live);
+        let open = hot(ui, r, if live { "" } else { t::PICK_MIC.get() }, !live);
         icon(ui.painter(), Icon::Chevron, r.center(), 8.0, if open.hovered() && !live { pal.ink } else { pal.quiet }, pal.paper);
         microphone_menu(&open, &mut self.mics, v);
         let dark = ui.ctx().theme() == egui::Theme::Dark;
         let mut x = mic - ICON - 2.0;
-        if icon_button(ui, pos2(x, y), if dark { Icon::Sun } else { Icon::Moon }, if dark { "Modo claro" } else { "Modo escuro" }, pal.quiet, pal.paper, true).clicked() {
+        if icon_button(ui, pos2(x, y), if dark { Icon::Sun } else { Icon::Moon }, if dark { t::LIGHT_MODE.get() } else { t::DARK_MODE.get() }, pal.quiet, pal.paper, true).clicked() {
             acts.push(Act::Theme);
         }
         x -= ICON + 2.0;
-        let on = v.settings.type_out;
-        let tip = if on { "Escreve o ditado onde está o cursor. Clique para só guardar aqui" } else { "Só guarda aqui. Clique para escrever o ditado onde está o cursor" };
-        if icon_button(ui, pos2(x, y), if on { Icon::Keyboard } else { Icon::KeyboardOff }, tip, if on { pal.ink } else { pal.quiet }, pal.paper, true).clicked() {
+        let on = hold::available() && v.settings.type_out;
+        let tip = if !hold::available() { t::WAYLAND.get() } else if on { t::TYPING_ON.get() } else { t::TYPING_OFF.get() };
+        if icon_button(ui, pos2(x, y), if on { Icon::Keyboard } else { Icon::KeyboardOff }, tip, if on { pal.ink } else { pal.quiet }, pal.paper, true).clicked() && hold::available() {
             v.settings.type_out = !on;
         }
         x -= ICON + 2.0;
         let r = Rect::from_center_size(pos2(x, y), Vec2::splat(ICON));
-        let lang = hot(ui, r, if live { "" } else { "Idioma do ditado" }, !live);
+        let lang = hot(ui, r, if live { "" } else { t::DICTATION_LANGUAGE.get() }, !live);
         if lang.hovered() && !live {
             ui.painter().rect_filled(r, CORNERS, pal.fill);
         }
@@ -633,8 +665,8 @@ impl App {
 
 /// A mesma seleção no início, nas preferências e ao importar.
 pub fn language_picker(ui: &Ui, r: Rect, v: &mut View) {
-    let name = LANGS.iter().find(|l| l.0 == v.settings.lang).map_or("Português", |l| l.1);
-    let b = dropdown(ui, r, "Idioma do ditado", name, v.now.is_none());
+    let name = LANGS.iter().find(|l| l.0 == v.settings.lang).map_or(t::PORTUGUESE.get(), |l| l.1.get());
+    let b = dropdown(ui, r, t::DICTATION_LANGUAGE.get(), name, v.now.is_none());
     language_menu(&b, v);
 }
 
@@ -642,6 +674,7 @@ fn language_menu(b: &egui::Response, v: &mut View) {
     if v.now.is_none() {
         Popup::menu(b).show(|ui| {
             for (code, name) in LANGS {
+                let name = name.get();
                 if choice(ui, v.settings.lang == code, name) {
                     v.settings.lang = code.into();
                 }
@@ -660,7 +693,7 @@ pub(crate) fn microphone_menu(open: &egui::Response, mics: &mut Vec<(String, Str
     }
     Popup::menu(open).show(|ui| {
         let now = &mut v.settings.mic;
-        if choice(ui, now.is_none(), "Padrão do Windows") {
+        if choice(ui, now.is_none(), t::SYSTEM_DEFAULT.get()) {
             *now = None;
         }
         for (id, name) in mics.iter() {
@@ -696,21 +729,22 @@ pub fn item_menu(ui: &mut Ui, i: &Item, acts: &mut Vec<Act>) {
     ui.set_min_width(200.0);
     ui.spacing_mut().interact_size.y = 28.0;
     let id = || i.id.clone();
-    if ui.button("Copiar").clicked() {
+    if ui.button(t::COPY.get()).clicked() {
         acts.push(Act::Copy(id(), false));
     }
-    if ui.button("Copiar com os tempos").clicked() {
+    if ui.button(t::COPY_TIMES.get()).clicked() {
         acts.push(Act::Copy(id(), true));
     }
-    if ui.button("Renomear").clicked() {
+    if ui.button(t::RENAME.get()).clicked() {
         acts.push(Act::StartRename(id()));
     }
-    if ui.button("Mostrar na pasta").clicked() {
+    if ui.button(t::REVEAL.get()).clicked() {
         acts.push(Act::Reveal(id()));
     }
     if i.audio.is_some() {
-        ui.menu_button("Transcrever de novo em", |ui| {
+        ui.menu_button(t::TRANSCRIBE_AGAIN.get(), |ui| {
             for (code, name) in LANGS {
+                let name = name.get();
                 if ui.button(name).clicked() {
                     acts.push(Act::Again(id(), code));
                 }
@@ -718,7 +752,7 @@ pub fn item_menu(ui: &mut Ui, i: &Item, acts: &mut Vec<Act>) {
         });
     }
     ui.separator();
-    if ui.button("Mover para a Lixeira").clicked() {
+    if ui.button(t::MOVE_TRASH.get()).clicked() {
         acts.push(Act::Delete(id()));
     }
 }
@@ -739,6 +773,8 @@ impl eframe::App for App {
 
     fn save(&mut self, s: &mut dyn eframe::Storage) {
         let v = lock(&self.view).settings.clone();
+        self.prefs.updates.save(s);
+        s.set_string("ui-language", self.prefs.language.map_or("", t::Language::code).into());
         s.set_string("lingua", v.lang);
         s.set_string("microfone", v.mic.unwrap_or_default());
         s.set_string("digitar", v.type_out.to_string());
@@ -774,29 +810,38 @@ impl eframe::App for App {
 
     /// Fechando no meio de um ditado, o volume dos outros programas não pode ficar baixo.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
         quiet::finish();
+        #[cfg(windows)]
         tray::remove();
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.prefs.updates.poll(ctx);
         #[cfg(feature = "teste")]
         ctx.request_repaint_after(Duration::from_millis(16));
-        // o X e o Alt + F4 também mandam para a bandeja; sair é pelo menu do ícone
-        if ctx.input(|i| i.viewport().close_requested()) && tray::keeps(self.hwnd) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            tray::hide(self.hwnd);
-        }
-        // vale para o botão, o clique na barra de tarefas e o Windows + M
-        if tray::iconic(self.hwnd) {
-            // fechando minimizada, o tamanho guardado seria o do botão da barra de tarefas
-            if tray::placed() || ctx.input(|i| i.viewport().close_requested()) {
+        #[cfg(windows)]
+        let in_tray = {
+            // o X e o Alt + F4 também mandam para a bandeja; sair é pelo menu do ícone
+            if ctx.input(|i| i.viewport().close_requested()) && tray::keeps(self.hwnd) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 tray::hide(self.hwnd);
-            } else {
-                tray::cloak(self.hwnd, false);
             }
-        }
-        // minimizada, a janela ainda precisa cuidar do anel; o pedido redesenha na hora, então a espera é aqui
-        let hidden = ctx.input(|i| i.viewport().visible()) == Some(false) || tray::hidden(self.hwnd);
+            // vale para o botão, o clique na barra de tarefas e o Windows + M
+            if tray::iconic(self.hwnd) {
+                // fechando minimizada, o tamanho guardado seria o do botão da barra de tarefas
+                if tray::placed() || ctx.input(|i| i.viewport().close_requested()) {
+                    tray::hide(self.hwnd);
+                } else {
+                    tray::cloak(self.hwnd, false);
+                }
+            }
+            // minimizada, a janela ainda precisa cuidar do anel; o pedido redesenha na hora, então a espera é aqui
+            tray::hidden(self.hwnd)
+        };
+        #[cfg(unix)]
+        let in_tray = false;
+        let hidden = ctx.input(|i| i.viewport().visible()) == Some(false) || in_tray;
         if hidden && (lock(&self.view).now.is_some() || self.strip.open) {
             std::thread::sleep(Duration::from_millis(14));
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
@@ -806,7 +851,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let pal = palette(&ctx);
+        #[cfg(windows)]
         let focused = win::is_foreground(self.hwnd);
+        #[cfg(unix)]
+        let focused = ctx.input(|i| i.focused);
         if focused && !self.was_focused {
             self.refresh();
         }
@@ -830,7 +878,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         self.copied = self.copied.filter(|c| c.elapsed() < Duration::from_millis(1500));
-        self.keys(&ctx, &v, &mut acts);
+        if !self.offer_cohere { self.keys(&ctx, &v, &mut acts); }
 
         let all = ui.max_rect();
         ui.painter().rect_filled(all, 0.0, pal.paper);
@@ -852,8 +900,8 @@ impl eframe::App for App {
         self.toolbar(ui, sheet, t, &mut v, pal, &mut acts);
         let note = match (&v.note, v.phase) {
             (Some(n), _) => Some(n.0.as_str()),
-            (_, Phase::Loading) => Some("Carregando o modelo…"),
-            (_, Phase::Finishing) => Some("Finalizando…"),
+            (_, Phase::Loading) => Some(t::LOADING.get()),
+            (_, Phase::Finishing) => Some(t::FINISHING.get()),
             _ => None,
         };
         if let Some(msg) = note {
@@ -868,7 +916,7 @@ impl eframe::App for App {
         }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             ui.painter().rect_filled(all, 0.0, pal.paper.gamma_multiply(0.85));
-            line_at(ui.painter(), all.center(), Align2::CENTER_CENTER, text("Solte para transcrever", TITLE, SEMI, pal.ink), all.width());
+            line_at(ui.painter(), all.center(), Align2::CENTER_CENTER, text(t::DROP_TRANSCRIBE.get(), TITLE, SEMI, pal.ink), all.width());
         }
         let window = ctx.input(|i| i.viewport().maximized != Some(true));
         if window {
@@ -878,6 +926,17 @@ impl eframe::App for App {
         let heard = if focused { None } else { strip::Heard::from(&v) };
         drop(v);
         strip::show(&mut self.strip, &ctx, heard);
+        if self.offer_cohere && let Some(download) = welcome::show(&ctx, pal) {
+            self.offer_cohere = false;
+            acts.push(Act::Listen(lock(&view).settings.open_listening));
+            if download {
+                self.prefs.choose(prefs::Tab::Correction);
+                acts.push(Act::Prefs(true));
+                acts.push(Act::Fetch(models::KINDS[0].key));
+            } else {
+                acts.push(Act::Fixer(models::NONE));
+            }
+        }
         for a in acts {
             self.act(&ctx, a);
             ctx.request_repaint();

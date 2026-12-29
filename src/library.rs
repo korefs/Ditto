@@ -1,4 +1,5 @@
 //! As gravações: cada uma é um arquivo Markdown na pasta Ditados, que qualquer programa pode ler ou editar.
+use crate::i18n as t;
 use crate::live::Para;
 use crate::win;
 use std::path::{Path, PathBuf};
@@ -7,7 +8,6 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct When(pub [u16; 6]);
 
-const MONTHS: [&str; 12] = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
 impl When {
     /// O nome de arquivo: `2026-12-28 03h22m10`.
@@ -35,17 +35,16 @@ impl When {
         y * 365 + y / 4 - y / 100 + y / 400 + (m * 306 + 5) / 10 + d
     }
     pub fn short(self, now: When) -> String {
-        let [y, mo, d, ..] = self.0;
+        let [y, ..] = self.0;
         match now.day() - self.day() {
-            0 => "Hoje".into(),
-            1 => "Ontem".into(),
-            _ if y == now.0[0] => format!("{d} {}", MONTHS[mo as usize - 1]),
-            _ => format!("{d} {} {y}", MONTHS[mo as usize - 1]),
+            0 => t::TODAY.get().into(),
+            1 => t::YESTERDAY.get().into(),
+            _ => t::date(self.0, y != now.0[0]),
         }
     }
     pub fn long(self) -> String {
-        let [y, mo, d, h, m, _] = self.0;
-        format!("{d} {} {y}, {h:02}:{m:02}", MONTHS[mo as usize - 1])
+        let [_, _, _, h, m, _] = self.0;
+        format!("{}, {h:02}:{m:02}", t::date(self.0, true))
     }
 }
 
@@ -146,7 +145,7 @@ pub fn title_of(text: &str) -> String {
         }
     }
     let t = t.trim_end_matches(['.', ',', ':', ';', ' ']).to_string();
-    if t.is_empty() { "Gravação".into() } else { t }
+    if t.is_empty() { t::UNTITLED.get().into() } else { t }
 }
 
 #[derive(Clone)]
@@ -194,7 +193,7 @@ impl Library {
         std::fs::create_dir_all(&self.dir)
             .and_then(|_| std::fs::write(&tmp, item.markdown(&self.dir)))
             .and_then(|_| std::fs::rename(&tmp, &to))
-            .map_err(|e| format!("Não consegui salvar em {}: {e}", self.dir.display()))
+            .map_err(|e| t::fmt!("Não consegui salvar em {}: {e}", "Could not save to {}: {e}", "No se pudo guardar en {}: {e}", "无法保存到 {}：{e}", self.dir.display()))
     }
 
     /// Lê de novo antes de mudar, porque o arquivo pode ter sido editado por fora.
@@ -203,7 +202,7 @@ impl Library {
     }
 
     pub fn rename(&self, id: &str, title: &str) -> Result<(), String> {
-        let mut item = self.read(id).ok_or("O arquivo não está mais lá")?;
+        let mut item = self.read(id).ok_or(t::MISSING_FILE.get())?;
         item.title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         self.save(&item)
     }
@@ -212,7 +211,7 @@ impl Library {
     pub fn delete(&self, item: &Item) -> Result<(), String> {
         let mut all = vec![self.md(&item.id)];
         all.extend(item.audio.clone().filter(|a| a.starts_with(&self.dir) && a.is_file()));
-        win::trash(&all).then_some(()).ok_or("O Windows não deixou apagar".into())
+        win::trash(&all).then_some(()).ok_or(t::TRASH_ERROR.get().into())
     }
 
     pub fn path(&self, id: &str) -> PathBuf {
@@ -286,7 +285,7 @@ mod tests {
             title: "Reunião: projeto novo".into(),
             when: When([2026, 12, 28, 3, 22, 10]),
             secs: 4684.0,
-            audio: Some(PathBuf::from(r"C:\d\2026-12-28 03h22m10.wav")),
+            audio: Some(PathBuf::from("recordings").join("2026-12-28 03h22m10.wav")),
             lang: "pt".into(),
             paras: vec![p(0.0, true, "Alô, [teste] às 10:30."), p(3700.0, false, "Tudo ótimo com a AÇÃO.")],
         }
@@ -294,7 +293,7 @@ mod tests {
 
     #[test]
     fn markdown_goes_and_comes_back() {
-        let (dir, i) = (Path::new(r"C:\d"), item());
+        let (dir, i) = (Path::new("recordings"), item());
         let md = i.markdown(dir);
         assert!(md.contains("áudio: 2026-12-28 03h22m10.wav\n") && md.contains("[1:01:40] Tudo"));
         assert_eq!(Item::parse(&i.id, dir, &md).unwrap(), i);
@@ -317,12 +316,12 @@ mod tests {
     #[test]
     fn days_and_titles() {
         let now = When([2027, 1, 1, 9, 0, 0]);
-        assert_eq!(When([2027, 1, 1, 0, 0, 0]).short(now), "Hoje");
-        assert_eq!(When([2026, 12, 31, 23, 59, 0]).short(now), "Ontem");
-        assert_eq!(When([2026, 12, 9, 0, 0, 0]).short(now), "9 dez 2026");
+        assert_eq!(When([2027, 1, 1, 0, 0, 0]).short(now), "Today");
+        assert_eq!(When([2026, 12, 31, 23, 59, 0]).short(now), "Yesterday");
+        assert_eq!(When([2026, 12, 9, 0, 0, 0]).short(now), "Dec 9, 2026");
         assert_eq!(When([2028, 3, 1, 0, 0, 0]).day() - When([2028, 2, 28, 0, 0, 0]).day(), 2);
         assert_eq!(When::parse(&now.stem()), Some(now));
         assert_eq!(title_of("Bom dia, pessoal! Hoje eu quero testar"), "Bom dia, pessoal!");
-        assert_eq!(title_of("  "), "Gravação");
+        assert_eq!(title_of("  "), t::UNTITLED.get());
     }
 }

@@ -72,6 +72,11 @@ pub fn setup(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
     f.font_data.insert("Pretendard".into(), egui::FontData::from_static(include_bytes!("../assets/PretendardVariable.ttf")).into());
     f.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "Pretendard".into());
+    // Subset of Noto Sans SC covering the Chinese UI on systems with no CJK fonts.
+    f.font_data.insert("NotoSansSC".into(), egui::FontData::from_static(include_bytes!("../assets/NotoSansSC-UI.ttf")).into());
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        f.families.entry(family).or_default().push("NotoSansSC".into());
+    }
     ctx.set_fonts(f);
     for (theme, p) in [(egui::Theme::Dark, DARK), (egui::Theme::Light, LIGHT)] {
         ctx.style_mut_of(theme, |s| {

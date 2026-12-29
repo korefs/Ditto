@@ -1,5 +1,6 @@
 //! O segundo modelo: ouve de novo o que o TinyASR já escreveu e corrige. O TinyASR continua mostrando o texto ao vivo;
 //! aqui só chega fala já dita, em pedaços, para no fim faltar pouco. Sem modelo, com erro ou com demora, vale o texto do TinyASR.
+use crate::i18n as t;
 use crate::engine::{Shared, lock};
 use crate::live::Sentence;
 use crate::models;
@@ -29,7 +30,12 @@ static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 
 /// O motor de correção é compilado para processadores de 2013 em diante.
 pub fn able() -> bool {
-    is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2")
+    #[cfg(target_arch = "aarch64")]
+    return true;
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2");
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    false
 }
 
 fn send(j: Job) {
@@ -63,7 +69,7 @@ pub fn start(view: Shared, wake: impl Fn() + Send + 'static) {
         if mark().exists() {
             let _ = std::fs::remove_file(mark());
             v.settings.fixer = models::NONE.into();
-            v.say("O Ditto fechou enquanto abria o modelo de correção, então ele foi desligado");
+            v.say(t::CORRECTION_CRASH.get());
         }
         open(models::chosen(&v.settings));
     }
@@ -111,7 +117,7 @@ fn worker(jobs: &Receiver<Job>, view: &Shared, wake: &dyn Fn()) {
                     tell(State::Off);
                 }
                 if let Err(e) = std::fs::remove_file(&path) {
-                    lock(view).say(format!("Não consegui apagar o modelo: {e}"));
+                    lock(view).say(t::fmt!("Não consegui apagar o modelo: {e}", "Could not delete the model: {e}", "No se pudo eliminar el modelo: {e}", "无法删除模型：{e}"));
                 }
                 wake();
             }
@@ -125,9 +131,9 @@ fn worker(jobs: &Receiver<Job>, view: &Shared, wake: &dyn Fn()) {
 impl Loaded {
     fn new(path: &Path) -> Result<Loaded, String> {
         let why = |e: Error| match e {
-            Error::ModelLoad(_) | Error::UnsupportedRole(_) | Error::InvalidArgument(_) => "Este arquivo não é um modelo de voz que o Ditto consiga abrir".to_string(),
-            Error::OutOfMemory(_) => "Não há memória livre para este modelo".into(),
-            e => format!("Não consegui abrir o modelo: {e}"),
+            Error::ModelLoad(_) | Error::UnsupportedRole(_) | Error::InvalidArgument(_) => t::BAD_MODEL.get().to_string(),
+            Error::OutOfMemory(_) => t::NO_MEMORY.get().into(),
+            e => t::fmt!("Não consegui abrir o modelo: {e}", "Could not open the model: {e}", "No se pudo abrir el modelo: {e}", "无法打开模型：{e}"),
         };
         let model = Model::load_with(path, &ModelOptions { backend: Backend::Cpu, ..Default::default() }).map_err(why)?;
         let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8)) as i32;

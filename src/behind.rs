@@ -1,10 +1,17 @@
 //! O que está na tela atrás do anel, para o vidro entortar. Só enquanto o Ditto ouve, só aquele pedaço, e só na memória:
 //! cada imagem apaga a anterior, e a última some quando o ditado termina.
+use crate::i18n as t;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::sync::Condvar;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
 
 /// O que fica atrás das letras, para elas se lerem em cima de qualquer coisa.
@@ -16,7 +23,11 @@ pub enum Back {
 }
 
 /// Cada fundo, com o nome dele no arquivo das configurações e na tela.
-pub const BACKS: [(Back, &str, &str); 3] = [(Back::Black, "preto", "Preto"), (Back::Glass, "vidro", "Vidro"), (Back::Shadow, "sombra", "Sombra")];
+#[cfg(windows)]
+pub const BACKS: [(Back, &str, t::Label); 3] = [(Back::Black, "preto", t::BLACK), (Back::Glass, "vidro", t::GLASS), (Back::Shadow, "sombra", t::SHADOW)];
+
+#[cfg(unix)]
+pub const BACKS: [(Back, &str, t::Label); 2] = [(Back::Black, "preto", t::BLACK), (Back::Shadow, "sombra", t::SHADOW)];
 
 /// O que a pessoa escolhe do fundo do texto; as medidas do vidro vão de 0 a 1.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,7 +42,7 @@ pub struct Glass {
 
 impl Default for Glass {
     fn default() -> Self {
-        Glass { back: Back::Glass, around: false, over: false, blur: 0.15, bend: 0.5, tint: 0.8 }
+        Glass { back: if cfg!(windows) { Back::Glass } else { Back::Black }, around: false, over: false, blur: 0.15, bend: 0.5, tint: 0.8 }
     }
 }
 
@@ -69,19 +80,24 @@ impl Shot {
 pub type Seen = Arc<Mutex<Option<Shot>>>;
 
 /// Tira a janela das fotos da tela: sem isto o vidro mostraria a si mesmo. Falso se este Windows não sabe fazer.
+#[cfg(windows)]
 pub fn leave_out(hwnd: isize, on: bool) -> bool {
     // SAFETY: janela deste processo.
     unsafe { SetWindowDisplayAffinity(hwnd as HWND, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) != 0 }
 }
 
+#[cfg(windows)]
 type Wish = Arc<(Mutex<Option<([i32; 4], Instant)>>, Condvar)>;
 
 /// Uns 30 retratos por segundo, numa thread que dorme quando ninguém pede.
+#[cfg_attr(unix, derive(Default))]
 pub struct Behind {
+    #[cfg(windows)]
     wish: Wish,
     pub seen: Seen,
 }
 
+#[cfg(windows)]
 impl Default for Behind {
     fn default() -> Self {
         let b = Behind { wish: Default::default(), seen: Default::default() };
@@ -91,6 +107,7 @@ impl Default for Behind {
     }
 }
 
+#[cfg(windows)]
 impl Behind {
     /// Chamado a cada quadro com o pedaço da tela: esquerda, alto, largura e altura.
     pub fn ask(&self, area: [i32; 4]) {
@@ -103,6 +120,7 @@ impl Behind {
     }
 }
 
+#[cfg(windows)]
 fn watch(wish: &Wish, seen: &Seen) {
     let mut lens = None;
     loop {
@@ -136,6 +154,7 @@ fn watch(wish: &Wish, seen: &Seen) {
     }
 }
 
+#[cfg(windows)]
 struct Lens {
     size: [i32; 2],
     dc: HDC,
@@ -144,6 +163,7 @@ struct Lens {
     bits: *const u8,
 }
 
+#[cfg(windows)]
 impl Lens {
     fn new(size: [i32; 2]) -> Option<Lens> {
         if size[0] <= 0 || size[1] <= 0 {
@@ -177,6 +197,7 @@ impl Lens {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Lens {
     fn drop(&mut self) {
         // SAFETY: são os objetos criados em `new`, soltos uma vez só.

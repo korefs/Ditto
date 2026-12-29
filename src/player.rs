@@ -1,4 +1,5 @@
 //! Toca uma gravação a partir de qualquer ponto. O ffmpeg decodifica e acelera sem mudar o tom da voz.
+use crate::i18n as t;
 use crate::media::Sound;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::path::{Path, PathBuf};
@@ -72,12 +73,12 @@ impl Player {
     }
 
     pub fn play(&mut self) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or("Esta gravação não tem áudio")?;
-        let fail = |e: cpal::Error| format!("Não consegui tocar o som: {e}");
-        let dev = cpal::default_host().default_output_device().ok_or("Nenhuma saída de som encontrada")?;
+        let path = self.path.as_ref().ok_or(t::NO_AUDIO.get())?;
+        let fail = |e: cpal::Error| t::fmt!("Não consegui tocar o som: {e}", "Could not play audio: {e}", "No se pudo reproducir el audio: {e}", "无法播放音频：{e}");
+        let dev = cpal::default_host().default_output_device().ok_or(t::OUTPUT_MISSING.get())?;
         let cfg = dev.default_output_config().map_err(fail)?;
         if cfg.sample_format() != cpal::SampleFormat::F32 {
-            return Err(format!("Saída de som não suportada: {}", cfg.sample_format()));
+            return Err(t::fmt!("Saída de som não suportada: {}", "Unsupported audio output: {}", "Salida de audio no compatible: {}", "不支持的音频输出：{}", cfg.sample_format()));
         }
         let (rate, ch, speed) = (cfg.sample_rate(), cfg.channels() as usize, SPEEDS[self.speed].0);
         let mut sound = Sound::open(path, self.at, rate, 2, speed)?;

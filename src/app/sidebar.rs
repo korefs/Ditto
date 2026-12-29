@@ -1,4 +1,5 @@
 //! Navegação, biblioteca e controles rápidos da janela principal.
+use ditado::i18n as t;
 use super::*;
 use ditado::library::clock;
 use std::f32::consts::TAU;
@@ -38,10 +39,10 @@ impl App {
         ui.painter().vline(right + 10., y - 9.0..=y + 9., (1., pal.line));
         let mut x = sheet.left() + 18.;
         if t <= 0. {
-            if icon_button(ui, pos2(x + 7., y), Icon::Sidebar, "Mostrar lateral (Ctrl+B)", pal.quiet, pal.paper, true).clicked() {
+            if icon_button(ui, pos2(x + 7., y), Icon::Sidebar, t::SHOW_SIDEBAR.get(), pal.quiet, pal.paper, true).clicked() {
                 acts.push(Act::Sidebar);
             }
-            let (icon, tip) = if self.prefs.open { (Icon::Back, "Voltar ao Ditto (Ctrl+,)") } else { (Icon::Gear, "Configurações (Ctrl+,)") };
+            let (icon, tip) = if self.prefs.open { (Icon::Back, t::BACK_SHORTCUT.get()) } else { (Icon::Gear, t::SETTINGS_SHORTCUT.get()) };
             if icon_button(ui, pos2(x + 44., y), icon, tip, pal.quiet, pal.paper, true).clicked() {
                 acts.push(Act::Prefs(!self.prefs.open));
             }
@@ -51,9 +52,9 @@ impl App {
                 x += 140.;
             }
         }
-        if !LISTENS.load(Relaxed) {
+        if hold::available() && !self.offer_cohere && !LISTENS.load(Relaxed) {
             let r = Rect::from_min_size(pos2(x, y - 15.), vec2(142., 30.));
-            if button(ui, r, "Voltar a ouvir Alt", Some(Icon::MicOff), false, true).clicked() {
+            if button(ui, r, &t::LISTEN_AGAIN.with_key(), Some(Icon::MicOff), false, true).clicked() {
                 acts.push(Act::Listen(true));
             }
         }
@@ -63,13 +64,13 @@ impl App {
         let active = v.phase == Phase::Listening;
         let ready = active || v.phase == Phase::Idle;
         let name = if active {
-            "Parar e salvar"
+            t::STOP_SAVE.get()
         } else if v.phase == Phase::Finishing {
-            "Finalizando…"
+            t::FINISHING.get()
         } else {
-            "Gravar"
+            t::RECORD.get()
         };
-        let b = hot(ui, r, if ready { name } else { "Aguarde o modelo" }, ready);
+        let b = hot(ui, r, if ready { name } else { t::WAIT_MODEL.get() }, ready);
         let bg = if !ready {
             pal.selected
         } else if b.hovered() || b.has_focus() {
@@ -111,7 +112,7 @@ impl App {
         let top = slice(inner, side.top(), if compact { 54. } else { 74. });
         brand(ui, top, pal);
         let settings = self.prefs.open;
-        if icon_button(ui, top.right_center() - vec2(17., 0.), Icon::Sidebar, "Recolher lateral (Ctrl+B)", pal.quiet, pal.side, true).clicked() {
+        if icon_button(ui, top.right_center() - vec2(17., 0.), Icon::Sidebar, t::HIDE_SIDEBAR.get(), pal.quiet, pal.side, true).clicked() {
             acts.push(Act::Sidebar);
         }
         let height = if compact { 35. } else { 41. };
@@ -123,36 +124,36 @@ impl App {
             bottom = record.bottom();
         }
         if settings {
-            let back = if matches!(self.sel, Sel::Item(_)) { "Voltar ao histórico" } else { "Voltar ao Ditto" };
+            let back = if matches!(self.sel, Sel::Item(_)) { t::BACK_HISTORY.get() } else { t::BACK_DITTO.get() };
             let r = slice(inner, top.bottom(), height);
             if nav(ui, r, Icon::Back, back, false, pal) {
                 acts.push(Act::Prefs(false));
             }
             let y = r.bottom() + if compact { 2. } else { 20. };
-            label(ui, slice(inner.shrink2(vec2(12., 0.)), y, 32.), "Configurações", SMALL, SEMI, pal.quiet);
+            label(ui, slice(inner.shrink2(vec2(12., 0.)), y, 32.), t::SETTINGS.get(), SMALL, SEMI, pal.quiet);
             for (i, (tab, name, glyph)) in prefs::TABS.into_iter().enumerate() {
                 let y = y + 34. + (height + 2.) * i as f32;
-                if nav(ui, slice(inner, y, height), glyph, name, self.prefs.tab == tab, pal) {
+                if nav(ui, slice(inner, y, height), glyph, name.get(), self.prefs.tab == tab, pal) {
                     self.prefs.choose(tab);
                 }
             }
             return;
         }
         let gear = slice(inner, bottom - height, height);
-        if nav(ui, gear, Icon::Gear, "Configurações", false, pal) {
+        if nav(ui, gear, Icon::Gear, t::SETTINGS.get(), false, pal) {
             acts.push(Act::Prefs(true));
         }
         let line = gear.top() - 8.;
         ui.painter().hline(inner.x_range(), line, (1., pal.line));
-        if nav(ui, slice(inner, top.bottom(), height), Icon::Home, "Início", self.sel == Sel::None, pal) {
+        if nav(ui, slice(inner, top.bottom(), height), Icon::Home, t::HOME.get(), self.sel == Sel::None, pal) {
             acts.push(Act::Select(Sel::None));
         }
         let import = slice(inner, top.bottom() + height + 2., height);
-        if nav(ui, import, Icon::Upload, "Importar arquivo", matches!(self.sel, Sel::Import | Sel::Job(_)), pal) {
+        if nav(ui, import, Icon::Upload, t::IMPORT.get(), matches!(self.sel, Sel::Import | Sel::Job(_)), pal) {
             acts.push(Act::Select(Sel::Import));
         }
         let y = import.bottom() + if compact { 2. } else { 12. };
-        label(ui, slice(inner.shrink2(vec2(11., 0.)), y, 32.), "Histórico", 14., SEMI, pal.ink);
+        label(ui, slice(inner.shrink2(vec2(11., 0.)), y, 32.), t::HISTORY.get(), 14., SEMI, pal.ink);
         let search = slice(inner, y + 35., 34.);
         self.search_box(ui, search, pal, acts);
         let list = inner.with_min_y(search.bottom() + 6.).with_max_y(line - 4.);
@@ -164,7 +165,7 @@ impl App {
         icon(ui.painter(), Icon::Search, r.left_center() + vec2(16., 0.), 13., pal.quiet, pal.paper);
         let edit = egui::TextEdit::singleline(&mut self.query)
             .id_salt("busca")
-            .hint_text(if r.width() < 200. { "Buscar" } else { "Buscar no histórico" })
+            .hint_text(if r.width() < 200. { t::FIND.get() } else { t::SEARCH.get() })
             .frame(egui::Frame::NONE)
             .background_color(egui::Color32::TRANSPARENT);
         let field = ui.put(r.shrink2(vec2(30., 6.)), edit);
@@ -172,7 +173,7 @@ impl App {
             field.request_focus();
         }
         self.finding = field.has_focus() || !self.query.is_empty();
-        if !self.query.is_empty() && icon_button(ui, r.right_center() - vec2(16., 0.), Icon::Close, "Limpar busca (Esc)", pal.quiet, pal.paper, true).clicked()
+        if !self.query.is_empty() && icon_button(ui, r.right_center() - vec2(16., 0.), Icon::Close, t::CLEAR_SEARCH.get(), pal.quiet, pal.paper, true).clicked()
         {
             acts.push(Act::Find(false));
         }
@@ -190,9 +191,9 @@ impl App {
         scroll.show(&mut child, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             if v.now.is_some() {
-                let (r, _) = self.entry(ui, Sel::Now, "Gravando", 39., pal, acts);
+                let (r, _) = self.entry(ui, Sel::Now, t::RECORDING.get(), 39., pal, acts);
                 ui.painter().circle_filled(r.left_center() + vec2(17., 0.), 5., pal.red);
-                label(ui, r.with_min_x(r.left() + 34.), "Gravando", 14., SEMI, pal.ink);
+                label(ui, r.with_min_x(r.left() + 34.), t::RECORDING.get(), 14., SEMI, pal.ink);
             }
             for j in &v.jobs {
                 let (r, b) = self.entry(ui, Sel::Job(j.key), &j.name, 41., pal, acts);
@@ -211,7 +212,7 @@ impl App {
                     ui.painter().hline(x..=x + (r.width() - 42.) * f.clamp(0., 1.), r.bottom() - 5., (2., pal.ink));
                 }
                 b.context_menu(|ui| {
-                    if ui.button("Tirar da fila").clicked() {
+                    if ui.button(t::DEQUEUE.get()).clicked() {
                         acts.push(Act::DropJob(j.key));
                     }
                 });
@@ -263,7 +264,7 @@ impl App {
             }
             if searching && self.found.is_empty() || v.items.is_empty() && v.jobs.is_empty() && v.now.is_none() {
                 let r = slot(ui, 44.);
-                label(ui, r.shrink2(vec2(10., 0.)), if searching { "Nenhum resultado" } else { "Histórico vazio" }, SMALL, REGULAR, pal.quiet);
+                label(ui, r.shrink2(vec2(10., 0.)), if searching { t::NO_RESULTS.get() } else { t::NO_HISTORY.get() }, SMALL, REGULAR, pal.quiet);
             }
         });
         self.reveal_entry = false;

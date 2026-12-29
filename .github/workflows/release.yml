@@ -1,0 +1,159 @@
+name: Release Ditto
+run-name: Release ${{ inputs.channel || 'nightly' }} ${{ inputs.version }}
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [nightly, stable]
+        default: nightly
+        required: true
+      version:
+        description: For stable only, enter the version from the merged release PR (without v)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ditto-publish-${{ inputs.channel || 'nightly' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      draft: ${{ steps.resolve.outputs.draft }}
+    env:
+      CHANNEL: ${{ inputs.channel || 'nightly' }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test channel and publication rules
+        run: python3 .github/scripts/test_release.py
+      - id: plan
+        name: Require explicit stable version or check for new nightly commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py plan
+      - name: Draft the merged Release Please version
+        if: github.event_name == 'workflow_dispatch' && inputs.channel == 'stable' && steps.plan.outputs.create == 'true'
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+      - id: resolve
+        if: steps.plan.outputs.skip != 'true'
+        name: Pin the exact source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py resolve
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.sha != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-x86_64
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-aarch64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    env:
+      DITTO_REPOSITORY: ${{ github.repository }}
+      PLATFORM: ${{ matrix.platform }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Install Linux build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake libasound2-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+          if [[ "$PLATFORM" == macos-aarch64 ]]; then echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=OFF" >> "$GITHUB_ENV"; fi
+          if [[ "$CHANNEL" == nightly ]]; then echo "DITTO_NIGHTLY=$TAG" >> "$GITHUB_ENV"; fi
+      - name: Test and build
+        run: |
+          set -euo pipefail
+          build=(cargo)
+          if [[ "$RUNNER_OS" == Windows ]]; then build=(bash tools/build.sh); fi
+          "${build[@]}" test --locked --lib --bins
+          "${build[@]}" build --locked --release --bin Ditto
+      - name: Package the native binary
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python .github/scripts/package.py
+          else
+            python3 .github/scripts/package.py
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ditto-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    needs: [plan, build]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (needs.plan.outputs.channel == 'nightly' ||
+      (github.event_name == 'workflow_dispatch' && inputs.channel == 'stable' && needs.plan.outputs.draft != ''))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ditto-*
+          path: dist
+          merge-multiple: true
+      - name: Verify all artifacts and publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+          DRAFT_ID: ${{ needs.plan.outputs.draft }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/release.py publish

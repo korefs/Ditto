@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod aura;
 mod design;
@@ -21,6 +21,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let settings = win::data_dir().join("app.ron");
+    #[cfg(windows)]
     win::bring_settings(&settings);
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default();
     let window = egui::ViewportBuilder::default();

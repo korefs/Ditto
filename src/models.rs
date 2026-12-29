@@ -1,9 +1,11 @@
 //! Os modelos de correção: quais existem, onde ficam e como baixar. Eles não vão dentro do programa porque são grandes.
+use crate::i18n as t;
 use crate::engine::{Settings, Shared, lock};
 use crate::win;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,7 +16,7 @@ use std::time::Duration;
 pub struct Kind {
     pub key: &'static str,
     pub name: &'static str,
-    pub about: &'static str,
+    pub about: t::Label,
     url: &'static str, // presa a uma versão: o dono trocar o arquivo não muda o que se baixa
     pub bytes: u64,
     sha: &'static str,
@@ -25,7 +27,7 @@ pub static KINDS: [Kind; 3] = [
     Kind {
         key: "cohere-nano",
         name: "Cohere Nano",
-        about: "Recomendado. Português, inglês e mais 12 línguas",
+        about: t::COHERE_DESC,
         url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf",
         bytes: 527_797_280,
         sha: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
@@ -34,7 +36,7 @@ pub static KINDS: [Kind; 3] = [
     Kind {
         key: "parakeet-ptbr",
         name: "Parakeet PT-BR",
-        about: "Treinado com português do Brasil",
+        about: t::PT_DESC,
         url: "https://huggingface.co/luizhrocha/parakeet-tdt-0.6b-v3-ptBR-gguf/resolve/056f1fb9fadc94fd152735192d80e0d55ade3a30/ptbr-plus-q8_0.gguf",
         bytes: 940_663_808,
         sha: "5a6993e4e023d608abd2eff8b2b87797e2d151e5bd836b546db4e04741ccdf4d",
@@ -43,7 +45,7 @@ pub static KINDS: [Kind; 3] = [
     Kind {
         key: "parakeet-v3",
         name: "Parakeet v3",
-        about: "O original da NVIDIA, com 25 línguas da Europa",
+        about: t::V3_DESC,
         url: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf",
         bytes: 739_508_576,
         sha: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
@@ -59,6 +61,9 @@ fn dir() -> PathBuf {
     if cfg!(feature = "teste") && let Some(d) = std::env::var_os("DITADOS_DIR") {
         return PathBuf::from(d).join("models");
     }
+    #[cfg(unix)]
+    return win::data_dir().join("models");
+    #[cfg(windows)]
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(win::ID).join("models")
 }
 
@@ -140,12 +145,13 @@ pub fn fetch(kind: &'static Kind, view: Shared, wake: impl Fn() + Send + Sync + 
     });
 }
 
+#[cfg(windows)]
 fn gb(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9).replace('.', ",")
 }
 
 fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Não consegui criar a pasta dos modelos: {e}"))?;
+    fs::create_dir_all(dir).map_err(|e| t::fmt!("Não consegui criar a pasta dos modelos: {e}", "Could not create the model folder: {e}", "No se pudo crear la carpeta de modelos: {e}", "无法创建模型文件夹：{e}"))?;
     let part = dir.join(format!("{}.downloading", kind.key));
     let ready = dir.join(format!("{}.gguf", kind.key));
     let len = || fs::metadata(&part).map_or(0, |m| m.len());
@@ -153,9 +159,11 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
         let _ = fs::remove_file(&part);
     }
     // com receita, por um instante existem dois
+    #[cfg(windows)]
     let need = kind.bytes - len() + if kind.recipe.is_some() { kind.bytes } else { 0 } + 300_000_000;
+    #[cfg(windows)]
     if let Some(free) = win::free_space(dir) && free < need {
-        return Err(format!("Falta espaço no disco: precisa de {} livres", gb(need)));
+        return Err(t::fmt!("Falta espaço no disco: precisa de {} livres", "Not enough space. Free up {}.", "No hay espacio suficiente. Libera {}.", "磁盘空间不足。需要 {} 可用空间。", gb(need)));
     }
     let mut tries = 0;
     while len() < kind.bytes {
@@ -167,41 +175,47 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
             return Err(String::new());
         }
         if let Err(e) = r {
-            return Err(format!("Não consegui gravar o modelo: {e}"));
+            return Err(t::fmt!("Não consegui gravar o modelo: {e}", "Could not write the model: {e}", "No se pudo escribir el modelo: {e}", "无法写入模型：{e}"));
         }
         // a internet caiu no meio: continua de onde parou
         tries = if len() > had { 0 } else { tries + 1 };
         if len() < kind.bytes {
             if tries == 3 {
-                return Err("Sem resposta da internet. Clique em Baixar para continuar".into());
+                return Err(t::NETWORK_ERROR.get().into());
             }
             std::thread::sleep(Duration::from_secs(2));
         }
     }
     tell(Stage::Checking);
-    if hash(&part).map_err(|e| format!("Não consegui ler o modelo: {e}"))? != kind.sha {
+    if hash(&part).map_err(|e| t::fmt!("Não consegui ler o modelo: {e}", "Could not read the model: {e}", "No se pudo leer el modelo: {e}", "无法读取模型：{e}"))? != kind.sha {
         let _ = fs::remove_file(&part);
-        return Err("O arquivo chegou com defeito. Tente de novo".into());
+        return Err(t::CORRUPT_MODEL.get().into());
     }
     if let Some(recipe) = kind.recipe {
         let new = dir.join(format!("{}.building", kind.key));
         if let Err(e) = build(recipe, &part, &new) {
             let _ = fs::remove_file(&new);
-            return Err(format!("Não consegui preparar o modelo: {e}"));
+            return Err(t::fmt!("Não consegui preparar o modelo: {e}", "Could not prepare the model: {e}", "No se pudo preparar el modelo: {e}", "无法准备模型：{e}"));
         }
         let _ = fs::remove_file(&part);
         fs::rename(&new, &ready)
     } else {
         fs::rename(&part, &ready)
     }
-    .map_err(|e| format!("Não consegui guardar o modelo: {e}"))
+    .map_err(|e| t::fmt!("Não consegui guardar o modelo: {e}", "Could not save the model: {e}", "No se pudo guardar el modelo: {e}", "无法保存模型：{e}"))
 }
 
 /// O curl que já vem no Windows. O que ele manda passa por aqui: se o Ditto fechar, ele para sozinho.
 fn stream(kind: &Kind, part: &Path, had: u64, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)) -> std::io::Result<()> {
+    #[cfg(windows)]
     const NO_WINDOW: u32 = 0x0800_0000;
+    #[cfg(windows)]
     let curl = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32").join("curl.exe");
+    #[cfg(unix)]
+    let curl = "curl";
     let mut cmd = Command::new(curl);
+    #[cfg(windows)]
+    cmd.creation_flags(NO_WINDOW);
     cmd.args(["-q", "-fsSL", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "45", "-C", &had.to_string()]);
     // nos testes, um servidor neste PC
     let test = if cfg!(feature = "teste") { std::env::var("DITADO_BAIXAR").ok() } else { None };
@@ -209,7 +223,7 @@ fn stream(kind: &Kind, part: &Path, had: u64, stop: &AtomicBool, tell: &(dyn Fn(
         Some(base) => cmd.arg(format!("{base}/{}", kind.key)),
         None => cmd.args(["--proto", "=https", "--proto-redir", "=https", kind.url]),
     };
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut from = child.stdout.take().unwrap();
     let mut to = OpenOptions::new().create(true).append(true).open(part)?;
     let (got, over) = (AtomicU64::new(had), AtomicBool::new(false));

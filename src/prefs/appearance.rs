@@ -1,4 +1,5 @@
 //! A prévia é independente do microfone e do indicador real do Alt.
+use ditado::i18n as t;
 use super::*;
 use crate::glass::{self, Pane};
 use crate::{aura, light};
@@ -40,7 +41,7 @@ impl Preview {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, set: &mut Settings, height: f32, pal: Palette) {
-        let (name, glyph) = if self.testing { ("Parar teste", Icon::Stop) } else { ("Testar animação", Icon::Play) };
+        let (name, glyph) = if self.testing { (t::STOP_PREVIEW.get(), Icon::Stop) } else { (t::TEST_ANIMATION.get(), Icon::Play) };
         if button(ui, end_of(head, 164., 36.), name, Some(glyph), false, true).clicked() {
             self.testing = !self.testing;
         }
@@ -48,7 +49,7 @@ impl Preview {
         let stage = slot(ui, h);
         if ui.is_rect_visible(stage) {
             self.draw(ui, stage, set, pal);
-            let (glyph, name) = if self.expanded { (Icon::Restore, "Reduzir prévia") } else { (Icon::Expand, "Ampliar prévia") };
+            let (glyph, name) = if self.expanded { (Icon::Restore, t::SHRINK_PREVIEW.get()) } else { (Icon::Expand, t::GROW_PREVIEW.get()) };
             let at = stage.max - vec2(24., 24.);
             ui.painter().rect_filled(Rect::from_center_size(at, Vec2::splat(30.)), 7., pal.side);
             if icon_button(ui, at, glyph, name, pal.ink, pal.side, true).clicked() {
@@ -62,20 +63,20 @@ impl Preview {
         ui.add_space(12.);
         let bar = slot(ui, 42.);
         if self.advanced {
-            if button(ui, Rect::from_min_size(bar.min + vec2(0., 4.), vec2(174., 34.)), "Voltar aos estilos", Some(Icon::Back), false, true).clicked() {
+            if button(ui, Rect::from_min_size(bar.min + vec2(0., 4.), vec2(174., 34.)), t::BACK_STYLES.get(), Some(Icon::Back), false, true).clicked() {
                 self.back();
             }
             colors(ui, end_of(bar, 151., 34.), &mut set.glow, pal);
             advanced(ui, set, pal);
             return;
         }
-        label(ui, bar, "Estilo da animação", 16., SEMI, pal.ink);
+        label(ui, bar, t::ANIMATION_STYLE.get(), 16., SEMI, pal.ink);
         let options = set.ring.falls() || set.glass.back == Back::Glass;
         let mut right = bar;
         if options {
             let at = end_of(bar, 34., 34.);
             panel(ui, at, pal.paper, pal.edge);
-            if icon_button(ui, at.center(), Icon::Gear, "Ajustar animação e fundo", pal.ink, pal.paper, true).clicked() {
+            if icon_button(ui, at.center(), Icon::Gear, t::ADJUST_STYLE.get(), pal.ink, pal.paper, true).clicked() {
                 self.advanced = true;
                 self.top = true;
             }
@@ -86,7 +87,7 @@ impl Preview {
         styles(ui, &mut set.ring, (height * 0.126).clamp(72., 92.), pal);
         ui.add_space(11.);
         if set.glow.palette == MINE {
-            let r = setting(ui, "Suas cores", "Clique numa cor para trocar.", 186., false, pal);
+            let r = setting(ui, t::CUSTOM_COLORS.get(), t::COLOR_HINT.get(), 186., false, pal);
             for (i, color) in set.glow.mine.iter_mut().enumerate() {
                 let at = Rect::from_center_size(r.right_center() - vec2(18. + 44. * (3 - i) as f32, 0.), vec2(36., 25.));
                 let mut child = ui.new_child(UiBuilder::new().max_rect(at).id_salt(("minha cor", i)));
@@ -94,12 +95,12 @@ impl Preview {
                 child.color_edit_button_srgb(color);
             }
         }
-        if switch(ui, "Mostrar texto ao ditar", "Acompanhe a transcrição no alto da tela.", set.preview, set.glow.palette == MINE, pal) {
+        if switch(ui, t::SHOW_TEXT.get(), t::CAPTION_HINT.get(), set.preview, set.glow.palette == MINE, pal) {
             set.preview = !set.preview;
         }
-        let r = setting(ui, "Fundo do texto", "", 220., true, pal);
+        let r = setting(ui, t::CAPTION_BACK.get(), "", 220., true, pal);
         let mut now = BACKS.iter().position(|b| b.0 == set.glass.back).unwrap_or(0);
-        one_of(ui, r, &BACKS.map(|b| b.2), &mut now, pal);
+        one_of(ui, r, &BACKS.map(|b| b.2.get()), &mut now, pal);
         set.glass.back = BACKS[now].0;
     }
 
@@ -178,7 +179,7 @@ impl Preview {
                 p,
                 caption.center(),
                 Align2::CENTER_CENTER,
-                text("A reunião ficou para amanhã às dez.", 14., MEDIUM, Color32::WHITE),
+                text(t::SAMPLE.get(), 14., MEDIUM, Color32::WHITE),
                 caption.width() - 14.,
             );
         }
@@ -189,14 +190,14 @@ fn advanced(ui: &mut Ui, set: &mut Settings, pal: Palette) {
     let look = &mut set.glow;
     let falls = set.ring.falls();
     if falls {
-        section(ui, "Animação", pal);
+        section(ui, t::ANIMATION.get(), pal);
         if set.ring == Style::Light {
-            let r = setting(ui, "Efeito", "", 212., false, pal);
-            pair(ui, r, ["Brilho", "Pontilhado"], &mut look.dots, pal);
+            let r = setting(ui, t::EFFECT.get(), "", 212., false, pal);
+            pair(ui, r, [t::GLOW.get(), t::DOTS.get()], &mut look.dots, pal);
         }
         let (gain, reach, speed) = (look.gained(), look.reached(), look.paced());
         for (name, value, from, shown) in
-            [("Sensibilidade", &mut look.gain, 0.1, gain), ("Alcance", &mut look.reach, 0., reach), ("Velocidade", &mut look.speed, 0.1, speed)]
+            [(t::SENSITIVITY.get(), &mut look.gain, 0.1, gain), (t::REACH.get(), &mut look.reach, 0., reach), (t::SPEED.get(), &mut look.speed, 0.1, speed)]
         {
             let r = setting(ui, name, "", 248., true, pal);
             slider(ui, r, name, value, from, &format!("{:.0}%", shown * 100.), pal);
@@ -204,23 +205,23 @@ fn advanced(ui: &mut Ui, set: &mut Settings, pal: Palette) {
     }
     let g = &mut set.glass;
     if g.back == Back::Glass {
-        section(ui, "Vidro", pal);
-        for (name, value) in [("Desfoque", &mut g.blur), ("Distorção", &mut g.bend), ("Contraste do texto", &mut g.tint)] {
+        section(ui, t::GLASS.get(), pal);
+        for (name, value) in [(t::BLUR.get(), &mut g.blur), (t::BEND.get(), &mut g.bend), (t::CONTRAST.get(), &mut g.tint)] {
             let r = setting(ui, name, "", 248., true, pal);
             let shown = format!("{:.0}%", *value * 100.);
             slider(ui, r, name, value, 0., &shown, pal);
         }
-        if switch(ui, "Vidro atrás da animação", "O vidro fica oculto nas capturas de tela.", g.around, true, pal) {
+        if switch(ui, t::GLASS_BEHIND.get(), t::GLASS_HIDDEN.get(), g.around, true, pal) {
             g.around = !g.around;
         }
     }
-    if falls && switch(ui, "Texto sobre a animação", "O texto aparece à frente do efeito.", g.over, true, pal) {
+    if falls && switch(ui, t::OVERLAY_TEXT.get(), t::OVERLAY_HINT.get(), g.over, true, pal) {
         g.over = !g.over;
     }
 }
 
 fn colors(ui: &mut Ui, r: Rect, look: &mut Look, pal: Palette) {
-    let name = |i: usize| PALETTES.get(i).map_or("Suas cores", |p| p.1);
+    let name = |i: usize| PALETTES.get(i).map_or(t::CUSTOM_COLORS.get(), |p| p.1.get());
     let draw = |ui: &Ui, r: Rect, i: usize| {
         let colors = Look { palette: i, ..*look }.colors();
         for (j, c) in colors[..3].iter().enumerate() {
@@ -230,7 +231,7 @@ fn colors(ui: &mut Ui, r: Rect, look: &mut Look, pal: Palette) {
         label(ui, r.with_min_x(r.left() + 47.), name(i), SMALL, MEDIUM, pal.ink);
     };
     let b = ui.interact(r, ui.scope_id().with("cores"), Sense::click());
-    b.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Cores · {}", name(look.palette))));
+    b.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t::fmt!("Cores · {}", "Colors · {}", "Colores · {}", "颜色 · {}", name(look.palette))));
     panel(ui, r, pal.paper, if b.hovered() || b.has_focus() { pal.quiet } else { pal.edge });
     draw(ui, r, look.palette);
     icon(ui.painter(), Icon::Chevron, r.right_center() - vec2(15., 0.), 9., pal.quiet, pal.paper);
@@ -256,6 +257,7 @@ fn styles(ui: &mut Ui, selected: &mut Style, h: f32, pal: Palette) {
     let area = slot(ui, h * 2. + GAP);
     let w = (area.width() - GAP * 3.) / 4.;
     for (i, (style, _, name, about)) in STYLES.into_iter().enumerate() {
+        let (name, about) = (name.get(), about.get());
         let r = Rect::from_min_size(area.min + vec2((i % 4) as f32 * (w + GAP), (i / 4) as f32 * (h + GAP)), vec2(w, h));
         let on = *selected == style;
         let b = pick(ui, r, name, on, pal).on_hover_text(about);
