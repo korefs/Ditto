@@ -6,6 +6,7 @@ Quem passar o programa para outra pessoa precisa oferecer também o código dele
 | Parte | De quem | Licença |
 | --- | --- | --- |
 | Motor e modelo de voz TinyASR | huggingface.co/TelegramMessenger/TinyASR | GPL-3.0-or-later |
+| Motor Kirinki-Global e modelo opcional | [Feanor Labs](https://github.com/Feanor-Labs/kirinki), [pesos](https://huggingface.co/FeanorLabs/Kirinki-Global) | [Apache-2.0](vendor/kirinki/LICENSE) · [Avisos](vendor/kirinki/NOTICE) · [Adaptações](vendor/kirinki/README.md) |
 | Anel de voz: movimento, cores e camadas de luz | Voice Ring 0.2.0, de Jakub Antalik, github.com/Jakubantalik/Libraries.dev | MIT |
 | Luz que desce com a voz: movimento, cores, camadas e pontilhado | Voice Glow 0.5.0, de Jakub Antalik, github.com/Jakubantalik/Libraries.dev | MIT |
 | Vidro: como ele entorta, borra e brilha | LiquidGlass 1.0.3, de ybouane, github.com/ybouane/liquidglass | MIT |

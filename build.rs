@@ -5,7 +5,74 @@ fn git(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+fn kirinki() {
+    const DIR: &str = "vendor/kirinki";
+    println!("cargo:rerun-if-changed={DIR}");
+    let mut cpp = cc::Build::new();
+    cpp.cpp(true).std("c++20").opt_level(3).warnings(false)
+        .include(format!("{DIR}/include")).include(format!("{DIR}/src"))
+        .file(format!("{DIR}/bridge.cpp"))
+        .file(format!("{DIR}/gpu.cpp"));
+    for unit in ["global_runner", "kbin_loader", "language", "lut_gemm", "mel_frontend",
+                 "nn_ops", "overlap_stitcher", "thread_pool", "tokenizer"] {
+        cpp.file(format!("{DIR}/src/{unit}.cpp"));
+    }
+    let msvc = cpp.get_compiler().is_like_msvc();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        cpp.file(format!("{DIR}/direct_compute.cpp"));
+        println!("cargo:rustc-link-lib=d3d11");
+        println!("cargo:rustc-link-lib=d3dcompiler");
+    }
+    if msvc {
+        cpp.flag("/utf-8").flag("/EHsc");
+    }
+    // fix::able checks these features before the correction worker starts.
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        cpp.define("DITTO_AVX2", None);
+        if msvc {
+            cpp.flag("/arch:AVX2");
+        } else {
+            cpp.flag("-mavx2").flag("-mfma");
+        }
+    } else if env::var("TARGET").as_deref() == Ok("aarch64-apple-darwin") {
+        cpp.flag("-march=armv8.2-a+fp16+dotprod");
+        coreml();
+    }
+    cpp.compile("kirinki");
+}
+
+fn coreml() {
+    let xcrun = |args: &[&str]| {
+        let out = Command::new("xcrun").args(args).output().expect("xcrun");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+    };
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
+    let swift = xcrun(&["--find", "swiftc"]);
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut cmd = Command::new(&swift);
+    cmd.args(["-sdk"]).arg(&sdk)
+        .args(["-target", "arm64-apple-macosx11.0", "-parse-as-library", "-O",
+               "-whole-module-optimization", "-emit-library", "-static", "-module-name", "DittoKirinki"]);
+    for file in std::fs::read_dir("vendor/kirinki/apple").unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|s| s == "swift") {
+            cmd.arg(path);
+        }
+    }
+    assert!(cmd.arg("-o").arg(out.join("libDittoKirinki.a")).status().unwrap().success());
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-search=native={}/usr/lib/swift", sdk.display());
+    println!("cargo:rustc-link-search=native={}/lib/swift/macosx", swift.parent().unwrap().parent().unwrap().display());
+    println!("cargo:rustc-link-lib=static=DittoKirinki");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    for framework in ["CoreML", "Foundation", "Accelerate", "NaturalLanguage", "CryptoKit"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}
+
 fn main() {
+    kirinki();
     println!("cargo:rerun-if-env-changed=DITTO_REPOSITORY");
     println!("cargo:rerun-if-env-changed=DITTO_NIGHTLY");
     println!("cargo:rerun-if-changed=assets/icon.png");
