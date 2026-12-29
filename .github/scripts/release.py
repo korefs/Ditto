@@ -36,12 +36,27 @@ def output(**values):
             print(f"{key}={value}", file=out)
 
 
+def nightly_source(env):
+    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        return env["GITHUB_SHA"]
+    require(env["GITHUB_EVENT_NAME"] == "pull_request", "Unexpected nightly trigger.")
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pr = event["pull_request"]
+    require(event["action"] == "closed" and pr["merged"] and pr["base"]["ref"] == "main"
+            and pr["head"]["repo"]["full_name"] == env["GITHUB_REPOSITORY"]
+            and pr["head"]["ref"] == "release-please--branches--main--components--ditto",
+            "Automatic nightlies require a merged Ditto release PR.")
+    sha = pr["merge_commit_sha"]
+    require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "Missing merge commit.")
+    return sha
+
+
 def release_tag(env):
     require(env["GITHUB_REF"] == "refs/heads/main", "Releases must run on main.")
     event = env["GITHUB_EVENT_NAME"]
     channel = env["CHANNEL"]
     if channel == "nightly":
-        require(event in ("schedule", "workflow_dispatch"), "Unexpected nightly trigger.")
+        require(event in ("pull_request", "workflow_dispatch"), "Unexpected nightly trigger.")
         run = int(env["GITHUB_RUN_NUMBER"])
         attempt = int(env["GITHUB_RUN_ATTEMPT"])
         # "Re-run failed jobs" keeps outputs from an earlier successful plan.
@@ -73,9 +88,10 @@ def plan(env, tag):
     if env["CHANNEL"] == "stable":
         # Reuse the draft after a failed build instead of trying to recreate its tag.
         output(create="true" if not find_draft(tag) else "false")
-    elif env["GITHUB_EVENT_NAME"] == "schedule":
+    elif env["GITHUB_EVENT_NAME"] == "pull_request":
+        sha = nightly_source(env)
         done = any(r["prerelease"] and not r["draft"] and r["tag_name"].startswith("nightly-")
-                   and r["target_commitish"] == env["GITHUB_SHA"] for r in api("?per_page=100"))
+                   and r["target_commitish"] == sha for r in api("?per_page=100"))
         if done:
             print("This commit already has a nightly.")
             output(skip="true")
@@ -83,7 +99,7 @@ def plan(env, tag):
 
 def resolve(env, tag):
     if env["CHANNEL"] == "nightly":
-        output(sha=env["GITHUB_SHA"], tag=tag, channel="nightly")
+        output(sha=nightly_source(env), tag=tag, channel="nightly")
     else:
         release = find_draft(tag)
         require(release, "No draft for this version. Merge the Release Please PR first.")
@@ -111,7 +127,7 @@ def publish(env, tag):
     digests = checksums(folder)
     nightly = env["CHANNEL"] == "nightly"
     if nightly:
-        require(sha == env["GITHUB_SHA"], "Unexpected build commit.")
+        require(sha == nightly_source(env), "Unexpected build commit.")
         release = find_draft(tag, nightly=True)
         if not release:
             release = api("", "POST", tag_name=tag, name=f"Ditto {tag}", target_commitish=sha,

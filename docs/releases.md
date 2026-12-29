@@ -1,6 +1,6 @@
 # Releasing Ditto
 
-The two channels share a build matrix. Only a manual run of **Release Ditto** can publish a stable release. Merging the version PR alone does not publish anything.
+Merging the Release Please version PR into `main` automatically builds a Nightly for testing. Only a manual run of **Release Ditto** can publish Stable. Both channels use the same platform matrix.
 
 ## Repository setup
 
@@ -12,14 +12,16 @@ Protect `main` and require review for workflow changes. Anyone able to publish t
 
 1. Merge changes to `main` using [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). For example, `fix: restore audio after dictation` qualifies for a patch release.
 2. Review the [Release Please](../.github/workflows/release-please.yml) PR. It updates the Cargo version, lockfile, changelog and [release manifest](../.release-please-manifest.json). Leave the PR open until the version and changes are ready.
-3. Merge that PR. Open **Actions → Release Ditto → Run workflow**, select `main`, choose `stable`, and enter the exact new version without the leading `v`.
-4. The [release workflow](../.github/workflows/release.yml) requests a draft from Release Please and builds the commit recorded in that draft. The tag becomes public with the release after all four jobs succeed and GitHub confirms the file digests.
+3. Merge that PR. Test the resulting Nightly from [Releases](https://github.com/korefs/Ditto/releases). Its description identifies the merge commit. Testing the Nightly is recommended, but the workflow does not enforce a wait.
+4. When ready, open **Actions → Release Ditto → Run workflow**, select `main`, choose `stable`, and enter the exact merged version without the leading `v` (for example, `0.10.0`).
+5. The [release workflow](../.github/workflows/release.yml) requests a draft from Release Please and rebuilds the commit recorded in that draft with Stable settings. The Nightly remains a separate pre-release. The stable tag becomes public with the release after all four jobs succeed and GitHub confirms the file digests.
 
 If a build fails, the draft remains private. Run the same stable version again to reuse its pinned commit. If that commit needs a code fix, merge the fix and prepare a new version. Published versions cannot be overwritten by this workflow.
 
 ## Nightly
 
-The scheduled run checks `main` daily at **04:17 UTC** and skips a commit that already has a published nightly. To build on demand, choose `nightly` in **Release Ditto** and leave the version blank.
+- **Automatic.** The workflow listens for a merged PR from this repository's `release-please--branches--main--components--ditto` branch into `main` that changes the release manifest. It builds the exact merge commit and skips a duplicate if that commit already has a published Nightly. Opening, updating or closing an unmerged PR does not publish anything. There is no daily schedule.
+- **Manual.** In **Actions → Release Ditto → Run workflow**, select `main`, choose `nightly` and leave the version blank. This builds the selected tip of `main`, including any work merged since the last version PR. You can also use this to rebuild an existing Nightly.
 
 Nightlies use `nightly-<workflow run number>.<attempt>`. They are GitHub pre-releases with `make_latest=false`. The stable channel ignores them. Keep the workflow's run history when changing workflow files so the nightly sequence keeps increasing.
 

@@ -47,4 +47,4 @@ For scripted UI checks, build with `--features teste` and set `DITADOS_DIR` to a
 
 Keep asset names in `.github/scripts/package.py` aligned with `src/update.rs`. Preserve platform matching, size and SHA-256 checks and channel separation. Stable must ignore drafts and pre-releases.
 
-Release Please prepares version changes. Nightly builds can run on schedule. Publishing Stable requires a manual workflow run on `main` with the exact version. Use the [release guide](docs/releases.md) for release work. Never trigger a publication as a test.
+Release Please prepares version changes. Nightly builds run only when its version PR merges into `main` or on manual dispatch. Publishing Stable requires a manual workflow run on `main` with the exact version. Use the [release guide](docs/releases.md) for release work. Never trigger a publication as a test.

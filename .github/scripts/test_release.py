@@ -21,6 +21,7 @@ class ReleaseTests(unittest.TestCase):
     def test_release_requires_manual_stable_on_main_and_exact_version(self):
         self.assertEqual(release.release_tag(self.env), self.tag)
         for invalid in [dict(GITHUB_EVENT_NAME="schedule"), dict(GITHUB_EVENT_NAME="push"),
+                        dict(GITHUB_EVENT_NAME="pull_request"),
                         dict(GITHUB_REF="refs/heads/preview"), dict(VERSION=""), dict(VERSION="999.999.999"),
                         dict(CHANNEL="unknown")]:
             with self.subTest(**invalid), self.assertRaises(SystemExit):
@@ -32,10 +33,39 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release, "api", return_value=result), self.assertRaises(SystemExit):
                 release.resolve(self.env, self.tag)
 
-    def test_nightly_skips_an_already_published_commit(self):
-        env = self.env | dict(CHANNEL="nightly", GITHUB_EVENT_NAME="schedule")
+    def merge_event(self, action="closed", merged=True, base="main", repo="korefs/Ditto",
+                    branch="release-please--branches--main--components--ditto", sha="a" * 40):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name, "event.json")
+        pr = dict(merged=merged, base=dict(ref=base), head=dict(ref=branch, repo=dict(full_name=repo)),
+                  merge_commit_sha=sha)
+        path.write_text(json.dumps(dict(action=action, pull_request=pr)), encoding="utf-8")
+        return self.env | dict(CHANNEL="nightly", GITHUB_EVENT_NAME="pull_request",
+                               GITHUB_REPOSITORY="korefs/Ditto", GITHUB_EVENT_PATH=str(path))
+
+    def test_only_release_merges_and_manual_runs_can_build_nightlies(self):
+        for trigger in ["schedule", "push"]:
+            with self.assertRaises(SystemExit):
+                release.release_tag(self.env | dict(CHANNEL="nightly", GITHUB_EVENT_NAME=trigger))
+        for invalid in [dict(action="opened"), dict(merged=False), dict(base="other"), dict(repo="fork/Ditto"),
+                        dict(branch="feat/other"), dict(sha=None)]:
+            with self.subTest(**invalid), patch.object(release, "api"), self.assertRaises(SystemExit):
+                release.plan(self.merge_event(**invalid), "nightly-14.1")
+        manual = self.env | dict(CHANNEL="nightly")
+        with patch.object(release, "api") as api:
+            release.plan(manual, "nightly-14.1")
+            api.assert_not_called()
+        self.assertEqual(release.nightly_source(manual), manual["GITHUB_SHA"])
+
+    def test_nightly_pins_the_merge_and_skips_an_already_published_commit(self):
+        env = self.merge_event()
         self.assertEqual(release.release_tag(env), "nightly-14.1")
-        old = dict(prerelease=True, draft=False, tag_name="nightly-13.1", target_commitish=env["GITHUB_SHA"])
+        old = dict(prerelease=True, draft=False, tag_name="nightly-13.1", target_commitish="a" * 40)
+        with patch.object(release, "api", return_value=[]), patch.object(release, "output") as output:
+            release.plan(env, "nightly-14.1")
+            release.resolve(env, "nightly-14.1")
+            output.assert_called_once_with(sha="a" * 40, tag="nightly-14.1", channel="nightly")
         with patch.object(release, "api", return_value=[old]), patch.object(release, "output") as output:
             release.plan(env, "nightly-14.1")
             output.assert_called_once_with(skip="true")
@@ -60,11 +90,15 @@ class ReleaseTests(unittest.TestCase):
                 with self.subTest(channel=channel, failure=failure):
                     self.simulate(channel, failure)
 
-    def simulate(self, channel, failure):
+    def test_merged_release_can_only_publish_a_prerelease_of_its_own_commit(self):
+        self.simulate("nightly", None, self.merge_event(), "a" * 40)
+        self.simulate("nightly", "wrong-commit", self.merge_event(), self.env["GITHUB_SHA"])
+
+    def simulate(self, channel, failure, event=None, source=None):
         nightly = channel == "nightly"
-        sha = self.env["GITHUB_SHA"]
+        sha = source or self.env["GITHUB_SHA"]
         tag = "nightly-14.1" if nightly else self.tag
-        env = self.env | dict(CHANNEL=channel, TAG=tag, SOURCE_SHA=sha, DRAFT_ID="21")
+        env = (event or self.env) | dict(CHANNEL=channel, TAG=tag, SOURCE_SHA=sha, DRAFT_ID="21")
         draft = dict(id=21, draft=True, target_commitish=sha, tag_name=tag, prerelease=nightly)
         calls = []
 
@@ -73,6 +107,7 @@ class ReleaseTests(unittest.TestCase):
                 calls.append(data)
             if method == "POST":
                 self.assertTrue(nightly and data["draft"] and data["prerelease"])
+                self.assertEqual(data["target_commitish"], sha)
             if path.startswith("?"):
                 return [] if nightly else [draft]
             return draft
