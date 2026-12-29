@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ditto — Ditado offline para Windows, Mac e Linux</title>
+  <meta name="description" content="Segure Alt e fale. Quando você solta a tecla, o Ditto digita onde está o cursor. Grátis, de código aberto e sem enviar seu áudio para a nuvem.">
+  <meta name="theme-color" content="#000000">
+  <link rel="canonical" href="https://korefs.github.io/Ditto/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:url" content="https://korefs.github.io/Ditto/">
+  <meta property="og:title" content="Ditto — Você fala. O Ditto digita.">
+  <meta property="og:description" content="Ditado offline e gratuito para Windows, Mac e Linux.">
+  <meta property="og:image" content="https://korefs.github.io/Ditto/media/social-preview.png">
+  <meta property="og:image:alt" content="A tecla Alt cercada pelo anel de voz do Ditto.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="media/icon.png">
+  <link rel="preload" href="font/latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="font/font.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="inicio">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+    </symbol>
+    <symbol id="external" viewBox="0 0 24 24">
+      <path d="M6 18 18 6M6 6h12v12"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M7 4.8a1 1 0 0 1 1.54-.85l11 7.2a1 1 0 0 1 0 1.7l-11 7.2A1 1 0 0 1 7 19.2z"/>
+    </symbol>
+    <symbol id="pause" viewBox="0 0 24 24">
+      <path stroke-width="4" stroke-linecap="butt" d="M8 5v14m8-14v14"/>
+    </symbol>
+  </svg>
+
+  <a class="skip" href="#principal">Pular para o conteúdo</a>
+  <header class="wrap">
+    <a class="brand" href="#inicio" rel="home"><img src="media/icon.png" width="42" height="42" alt="">Ditto</a>
+    <button class="menu-button" aria-controls="menu" aria-expanded="false" aria-label="Menu" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+    </button>
+    <nav aria-label="Menu principal" id="menu">
+      <a href="#como-funciona">Como funciona</a>
+      <a href="#recursos">Recursos</a>
+      <a href="#duvidas">Dúvidas</a>
+    </nav>
+    <div class="links">
+      <a class="repo" href="https://github.com/korefs/Ditto">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+      <a class="small-button" href="#baixar"><svg aria-hidden="true"><use href="#download"/></svg>Baixar</a>
+    </div>
+  </header>
+
+  <main id="principal">
+    <section class="hero wrap" aria-labelledby="titulo">
+      <div class="key-art" aria-hidden="true">
+        <img src="media/social-preview.png" width="1280" height="640" fetchpriority="high" alt="">
+      </div>
+      <div class="pitch">
+        <h1 id="titulo">Você fala.<br>O Ditto digita.</h1>
+        <p>Segure o <kbd data-key>Alt</kbd> da esquerda e fale. Solte para escrever onde está o cursor, mesmo sem internet.</p>
+        <div class="actions">
+          <a class="ts-button" href="#baixar" id="primary">
+            <svg aria-hidden="true"><use href="#download"/></svg>
+            <span>Baixar o Ditto</span>
+          </a>
+          <a class="secondary" href="#como-funciona" id="secondary">
+            <span>Ver exemplo</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="demo" id="como-funciona" aria-label="Exemplo de ditado">
+      <svg class="wave" aria-hidden="true" viewBox="0 0 1440 220" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="spectrum">
+            <stop stop-color="#4870ff"/>
+            <stop offset=".13" stop-color="#6ac6ff"/>
+            <stop offset=".29" stop-color="#9674ff"/>
+            <stop offset=".5" stop-color="#bc73ff"/>
+            <stop offset=".71" stop-color="#fc69de"/>
+            <stop offset=".88" stop-color="#ff7293"/>
+            <stop offset="1" stop-color="#ffb97b"/>
+          </linearGradient>
+        </defs>
+        <g stroke="url(#spectrum)"></g>
+      </svg>
+      <div class="sample">
+        <img src="media/icon.png" alt="" width="36" height="36">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4.5-1L3 21l1.4-4.7A9 9 0 1 1 21 11.5Z"/>
+          <path d="M8 10h8m-8 4h5"/>
+        </svg>
+        <span id="phrase">A gente se encontra na estação às dez.</span>
+      </div>
+      <div class="controls">
+        <button class="toggle" type="button" id="simulate" hidden>
+          <svg aria-hidden="true"><use href="#play"/></svg><span>Simular ditado</span>
+        </button>
+        <span id="step" role="status">Exemplo sem áudio</span>
+      </div>
+    </section>
+
+    <div class="features" id="recursos">
+      <div class="wrap">
+        <section class="privacy">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect x="7" y="7" width="22" height="22" rx="5"/>
+            <rect x="13" y="13" width="10" height="10" rx="2"/>
+            <path d="M12 3v4m6-4v4m6-4v4M12 29v4m6-4v4m6-4v4M3 12h4m-4 6h4m-4 6h4m22-12h4m-4 6h4m-4 6h4"/>
+          </svg>
+          <h2>Seu áudio fica no seu computador.</h2>
+          <p>O Ditto já vem com o TinyASR. Ele usa o processador do computador para transcrever em português, inglês, espanhol e italiano. Você pode começar sem criar conta nem baixar outro modelo.</p>
+        </section>
+
+        <section class="history">
+          <div>
+            <h2>Volte direto ao que foi dito.</h2>
+            <p>Grave uma conversa e procure uma palavra com <kbd>Ctrl</kbd> + <kbd>F</kbd>. Clique no horário do trecho para ouvir de novo.</p>
+            <p>Neste exemplo, a palavra <span lang="en">“bridge”</span> aparece aos 14 segundos.</p>
+          </div>
+          <a class="screen" href="media/transcript.png" aria-label="Ampliar tela do histórico do Ditto">
+            <img src="media/transcript.png" width="1080" height="700" loading="lazy"
+              alt="Histórico do Ditto com a gravação Saturday photo walk e o trecho sobre a ponte em 0:14.">
+          </a>
+        </section>
+
+        <section class="files">
+          <div>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6ZM14 2v6h6M8 14v2m4-5v8m4-6v4"/>
+            </svg>
+            <h2>Já tem a gravação?</h2>
+            <p>Arraste um áudio ou vídeo para o Ditto ou abra o arquivo com <kbd>Ctrl</kbd> + <kbd>O</kbd>. Para importar e reproduzir, instale o <a href="https://ffmpeg.org/download.html">FFmpeg</a>.</p>
+          </div>
+          <div>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/>
+            </svg>
+            <h2>Leve o texto com você.</h2>
+            <p>Copie a transcrição com ou sem horários. Se preferir editar em outro programa, abra os arquivos Markdown na pasta <strong>Ditados</strong> do seu usuário.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section class="styles wrap" aria-labelledby="estilos">
+      <h2 id="estilos">Oito jeitos de ver sua voz.</h2>
+      <p>Em <strong>Configurações → Aparência</strong>, escolha como o Ditto reage à sua fala. Você também pode combinar quatro cores.</p>
+      <video muted playsinline loop preload="metadata" width="902" height="298" controls
+        aria-label="Estilos de voz do Ditto. Pulsar, Ondular, Luz, Fitas, Barras, Gotas, Aurora e Faíscas." src="media/estilos.mp4">
+        <a href="media/voice-styles.gif">Ver os oito estilos de voz</a>
+      </video>
+      <a id="styles-fallback" href="media/voice-styles.gif" hidden>Ver os oito estilos de voz</a>
+      <button class="toggle" type="button" id="animations" hidden>
+        <svg aria-hidden="true"><use href="#play"/></svg><span>Ver animações</span>
+      </button>
+    </section>
+
+    <section class="faq wrap" id="duvidas">
+      <h2>Dúvidas comuns</h2>
+      <div>
+        <details>
+          <summary>O Ditto é gratuito?</summary>
+          <p>Sim. O Ditto é software livre, com o <a href="https://github.com/korefs/Ditto">código no GitHub</a>. O ditado não tem limite de minutos nem exige uma chave de API.</p>
+        </details>
+        <details>
+          <summary>Quando o Ditto usa a internet?</summary>
+          <p>O ditado funciona offline. O Ditto consulta o GitHub para verificar atualizações e usa a internet quando você baixa um modelo opcional. Você pode desligar as verificações em <strong>Configurações → Geral → Atualizações</strong>.</p>
+        </details>
+        <details>
+          <summary>Posso ditar em outro idioma?</summary>
+          <p>Sim. Escolha português, inglês, espanhol ou italiano no seletor de idioma do ditado. O idioma da interface é independente.</p>
+        </details>
+        <details>
+          <summary>Como funciona a correção?</summary>
+          <p>Para ditar pelo microfone, você pode baixar o Cohere Nano ou o Parakeet em <strong>Configurações → Correção</strong>. O modelo ouve o áudio de novo no seu computador antes de inserir o texto. Se a correção falhar, o Ditto usa a transcrição original.</p>
+        </details>
+        <details>
+          <summary>Posso gravar o som do computador?</summary>
+          <p>No Windows, você pode gravar o áudio do sistema sozinho ou junto com o microfone. No macOS e no Linux, as gravações usam o microfone.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="downloads wrap" id="baixar">
+      <div>
+        <h2>Baixar o Ditto</h2>
+        <p>Versão estável, grátis e de código aberto.</p>
+        <a class="secondary" href="https://github.com/korefs/Ditto/releases">
+          Todas as versões <svg aria-hidden="true"><use href="#external"/></svg>
+        </a>
+      </div>
+      <div class="packages">
+        <div>
+          <h3>Windows</h3>
+          <a id="windows" href="https://github.com/korefs/Ditto/releases/latest/download/Ditto-windows-x86_64.exe" aria-label="Baixar para Windows x64, exe">
+            <svg aria-hidden="true"><use href="#download"/></svg>x64 · .exe
+          </a>
+          <p>Salve em uma pasta onde você possa gravar arquivos e abra o executável.</p>
+        </div>
+        <div id="macos">
+          <h3>macOS</h3>
+          <a href="https://github.com/korefs/Ditto/releases/latest/download/Ditto-macos-aarch64.zip" aria-label="Baixar para Mac com Apple silicon, zip">
+            <svg aria-hidden="true"><use href="#download"/></svg>Apple silicon · .zip
+          </a>
+          <a href="https://github.com/korefs/Ditto/releases/latest/download/Ditto-macos-x86_64.zip" aria-label="Baixar para Mac com Intel, zip">
+            <svg aria-hidden="true"><use href="#download"/></svg>Intel · .zip
+          </a>
+          <p>Mova o app para Aplicativos. Permita o acesso ao microfone, ao Monitoramento de Entrada e à Acessibilidade. Para ditar, segure a tecla Option esquerda. O app ainda não foi autenticado pela Apple.</p>
+        </div>
+        <div id="linux">
+          <h3>Linux x64</h3>
+          <a href="https://github.com/korefs/Ditto/releases/latest/download/Ditto-linux-x86_64.deb" aria-label="Baixar para Debian ou Ubuntu x64, deb">
+            <svg aria-hidden="true"><use href="#download"/></svg>Debian e Ubuntu · .deb
+          </a>
+          <a href="https://github.com/korefs/Ditto/releases/latest/download/Ditto-linux-x86_64.tar.gz" aria-label="Baixar para Linux x64, tar.gz">
+            <svg aria-hidden="true"><use href="#download"/></svg>Arquivo · .tar.gz
+          </a>
+          <p>Use X11 para ditar em outros aplicativos. No Wayland nativo, você pode gravar e importar arquivos, mas os atalhos globais e a digitação em outros apps ficam desativados.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#inicio"><img src="media/icon.png" width="34" height="34" alt="">Ditto</a>
+    <a href="https://github.com/korefs/Ditto/blob/main/LICENSES.md">GPL-3.0 ou posterior</a>
+    <a href="https://github.com/korefs/Ditto/issues">Relatar um problema</a>
+    <a href="https://github.com/korefs/Ditto">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+  </footer>
+</body>
+</html>
