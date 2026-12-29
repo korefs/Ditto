@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Relaxed, SeqCst}};
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::Foundation::{RECT, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -485,6 +485,27 @@ pub fn bare(hwnd: isize) {
     }
 }
 
+/// O winit só configura a transparência ao criar a janela. Se o DWM reiniciar,
+/// a faixa continua viva, mas o Windows pode exibir o fundo transparente em preto.
+fn restore_alpha(hwnd: HWND) {
+    // SAFETY: janela da faixa na thread dela. Como no winit, a região vazia
+    // preserva o alfa sem desfocar o fundo e pode ser liberada logo após a chamada.
+    unsafe {
+        let region = CreateRectRgn(0, 0, -1, -1);
+        if region.is_null() {
+            return;
+        }
+        let blur = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: 1,
+            hRgnBlur: region,
+            fTransitionOnMaximized: 0,
+        };
+        DwmEnableBlurBehindWindow(hwnd, &blur);
+        DeleteObject(region);
+    }
+}
+
 /// Põe a janela no meio do alto da tela principal, `up` acima da borda, ou a guarda fora da tela.
 pub fn on_top_edge(hwnd: isize, show: bool, up: f32, raise: bool) {
     let hwnd = hwnd as HWND;
@@ -496,6 +517,10 @@ pub fn on_top_edge(hwnd: isize, show: bool, up: f32, raise: bool) {
         let (x, y) = if show { ((GetSystemMetrics(SM_CXSCREEN) - (r.right - r.left)) / 2, -(up * scale) as i32) } else { (-4000, 0) };
         // outra janela "sempre no topo" pode ter surgido por cima
         if (r.left, r.top) != (x, y) || show && raise {
+            // Antes de aparecer e, durante a fala, a cada 500 ms junto com a subida.
+            if show {
+                restore_alpha(hwnd);
+            }
             SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
