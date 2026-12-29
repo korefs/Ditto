@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicIsize, Ordering},
 };
 
-pub const ID: &str = "ditto-ditado";
+pub const ID: &str = crate::profile::CURRENT.id();
 pub const MINIMIZED: &str = "--minimizado";
 pub const SIZE: [f32; 2] = [1080., 700.];
 pub const LEAST: [f32; 2] = [720., 460.];
@@ -20,6 +20,29 @@ pub fn data_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("DITADOS_DIR") {
         return path.into();
     }
+    base_dir().join(ID)
+}
+
+pub fn shared_dir() -> PathBuf {
+    base_dir().join(crate::profile::Profile::Stable.id())
+}
+
+pub struct ShortcutLease {
+    _lock: std::fs::File,
+}
+
+impl ShortcutLease {
+    pub fn acquire() -> Option<Self> {
+        let dir = shared_dir();
+        std::fs::create_dir_all(&dir).ok()?;
+        let file = std::fs::File::options().create(true).write(true).truncate(false)
+            .open(dir.join("shortcuts.lock")).ok()?;
+        file.try_lock().ok()?;
+        Some(Self { _lock: file })
+    }
+}
+
+fn base_dir() -> PathBuf {
     let home = std::env::home_dir().expect("home directory");
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Application Support");
@@ -28,7 +51,7 @@ pub fn data_dir() -> PathBuf {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".local/share"));
-    base.join(ID)
+    base
 }
 
 pub fn only_instance(_: &str) -> bool {

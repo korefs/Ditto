@@ -14,7 +14,7 @@ mod waveform;
 use ditado::win;
 use eframe::egui;
 
-const TITLE: &str = "Ditto";
+const TITLE: &str = if cfg!(feature = "teste") { "Ditto" } else { ditado::profile::CURRENT.name() };
 
 fn main() -> eframe::Result {
     if !cfg!(feature = "teste") && !win::only_instance(TITLE) {
@@ -23,7 +23,7 @@ fn main() -> eframe::Result {
     let settings = win::data_dir().join("app.ron");
     #[cfg(windows)]
     win::bring_settings(&settings);
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default();
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).unwrap_or_default();
     let window = egui::ViewportBuilder::default();
     // um teste roda fora da tela e não rouba o teclado de quem está usando o PC
     #[cfg(feature = "teste")]

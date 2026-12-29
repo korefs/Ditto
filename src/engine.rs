@@ -69,7 +69,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: "pt".into(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: true }
+        Settings { lang: "pt".into(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: crate::profile::CURRENT.tray_by_default() }
     }
 }
 

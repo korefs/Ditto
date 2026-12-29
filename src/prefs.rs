@@ -398,7 +398,9 @@ fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut
         }
         let busy = fetch.is_some_and(|f| !matches!(f.stage, Stage::Failed(_)));
         let works = going == Some(&Stage::Checking) || (!here && busy && going.is_none());
-        if small_button(ui, r, &button, k.name, !works, pal) {
+        let shared = here && ditado::profile::CURRENT == ditado::profile::Profile::Dev;
+        let caption = if shared { t::SHARED_MODEL.get() } else { &button };
+        if small_button(ui, r, caption, k.name, !works && !shared, pal) {
             acts.push(match going {
                 Some(Stage::Getting(_)) => Act::StopFetch,
                 _ if here => Act::Forget(k.key),

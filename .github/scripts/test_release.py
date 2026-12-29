@@ -3,6 +3,8 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import plistlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -83,6 +85,41 @@ class ReleaseTests(unittest.TestCase):
         for build in ["14.1", "14.2", "15.1"]:
             self.assertEqual(package.deb_version(self.version, "nightly", f"nightly-{build}"),
                              f"{self.version}~nightly.{build}")
+
+    def test_installed_channel_identities_do_not_collide(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, GITHUB_RUN_NUMBER="14"):
+            root = Path(folder)
+            for item in ["LICENSES.md", "assets/NotoSansSC-OFL.txt", "assets/icon.png"]:
+                (root / item).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, root / item)
+            binary = root / "Ditto"
+            binary.write_bytes(b"test")
+            original = Path.cwd()
+            try:
+                os.chdir(root)
+                for nightly in [False, True]:
+                    suffix = "-nightly" if nightly else ""
+                    name = "Ditto Nightly" if nightly else "Ditto"
+                    with patch.object(package, "run") as run, patch.object(
+                        package.subprocess, "check_output", return_value="shlibs:Depends=libc6"
+                    ):
+                        def inspect(*cmd):
+                            if cmd[0] == "dpkg-deb":
+                                stage = cmd[-2]
+                                self.assertIn(f"Package: ditto{suffix}\n", (stage / "DEBIAN/control").read_text())
+                                self.assertTrue((stage / f"usr/bin/ditto{suffix}").exists())
+                                desktop = (stage / f"usr/share/applications/ditto-ditado{suffix}.desktop").read_text()
+                                self.assertIn(f"Name={name}\n", desktop)
+                                self.assertIn(f"Exec=/usr/bin/ditto{suffix}\n", desktop)
+                        run.side_effect = inspect
+                        package.linux_deb(binary, root / "out.deb", self.version, nightly)
+                        self.assertTrue(any(call.args[0] == "dpkg-deb" for call in run.call_args_list))
+                        package.mac_bundle(binary, root / "out.zip", self.version, nightly)
+                        info = plistlib.loads(Path("target/Ditto.app/Contents/Info.plist").read_bytes())
+                        self.assertEqual(info["CFBundleDisplayName"], name)
+                        self.assertEqual(info["CFBundleIdentifier"], "com.korefs.ditto" + (".nightly" if nightly else ""))
+            finally:
+                os.chdir(original)
 
     def test_publish_only_verified_sets_and_never_mark_nightly_latest(self):
         for channel in ["stable", "nightly"]:

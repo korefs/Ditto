@@ -72,7 +72,7 @@ pub fn touches() -> u32 {
 }
 
 /// Falso em pausa: o Alt e o atalho de teclado não fazem nada, só os botões da janela.
-pub static LISTENS: AtomicBool = AtomicBool::new(true);
+pub static LISTENS: AtomicBool = AtomicBool::new(false);
 
 /// A native Wayland window cannot target other applications via X11.
 pub fn available() -> bool {
@@ -85,25 +85,31 @@ pub fn available() -> bool {
 pub fn watch(engine: Engine) {
     std::thread::spawn(move || {
         let mut hold = Hold::default();
+        let mut armed = false;
         #[cfg(windows)]
         let mut hidden: Option<HiddenAlt> = None;
         #[cfg(windows)]
         win::hurry();
         loop {
+            let listening = LISTENS.load(Relaxed);
             #[cfg(windows)]
-            if hidden.as_ref().is_some_and(HiddenAlt::leaked) {
+            if !listening {
+                hidden = None;
+            } else if hidden.as_ref().is_some_and(HiddenAlt::leaked) {
                 drop(hidden.take()); // primeiro sai o gancho antigo
                 hidden = hide(); // sem outro, vale o que o Windows diz do Alt
             }
             #[cfg(windows)]
             let (alt, other) = match &mut hidden {
                 Some(h) => (h.held(), false),
-                None if LISTENS.load(Relaxed) => keys(),
+                None if listening => keys(),
                 None => (false, false),
             };
             #[cfg(unix)]
-            let (alt, other) = if LISTENS.load(Relaxed) { keys() } else { (false, false) };
-            match hold.step(alt, other, Instant::now()) {
+            let (alt, other) = if listening { keys() } else { (false, false) };
+            // A key already held when taking over belongs to the previous profile.
+            armed = listening && (armed || !alt);
+            match hold.step(armed && alt, other, Instant::now()) {
                 Some(Step::Start) => engine.send(Cmd::Hold),
                 #[cfg(windows)]
                 Some(Step::Sure) => mask(),

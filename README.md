@@ -39,6 +39,14 @@ Ditto follows your system language. The interface supports English, Brazilian Po
 
 Release builds automatically check GitHub at startup and every six hours. **Settings → General → Updates** lets you switch channels, disable automatic checks, or check now. A verified update takes effect the next time you quit and reopen Ditto. [How releases work](docs/releases.md)
 
+### Running multiple builds
+
+Stable keeps your existing settings and `~/Ditados` history. Nightly uses `~/Ditados Nightly`, and local builds use `~/Ditados Dev`. The **NIGHTLY** and **DEV** badges identify the active build. Each profile remembers its own preferences. Downloaded correction models are shared.
+
+To run builds side by side, keep the executables in separate folders. The first profile to enable shortcuts gets Left Alt (Left Option on Mac) and the global recording shortcut. Pause shortcuts in that profile, then enable them in the other window. The Record button works in either window.
+
+On Windows, versions released before profiles were introduced keep the shortcut until you quit from the tray. If you still use one of those versions, open it first and quit it before enabling shortcuts in Dev.
+
 <details>
 <summary>Build Ditto from source</summary>
 

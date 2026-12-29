@@ -15,7 +15,6 @@ const REPO: &str = match option_env!("DITTO_REPOSITORY") {
 };
 pub const NIGHTLY: Option<&str> = option_env!("DITTO_NIGHTLY");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const DISTRIBUTED: bool = option_env!("DITTO_REPOSITORY").is_some();
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -206,6 +205,9 @@ fn fetch(channel: Channel, progress: impl Fn(Status)) -> Result<(), Status> {
 }
 
 pub fn check(channel: Channel, progress: impl Fn(Status)) -> Status {
+    if !crate::profile::UPDATES {
+        return Status::Unavailable;
+    }
     match fetch(channel, progress) {
         Ok(()) => Status::Ready,
         Err(s) => s,

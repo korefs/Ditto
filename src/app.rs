@@ -11,6 +11,7 @@ use ditado::library::{Found, Item, Library, search};
 use ditado::hold::{self, LISTENS};
 use ditado::fix;
 use ditado::models::{self, Kind};
+use ditado::profile::{CURRENT, Profile};
 use ditado::player::Player;
 use ditado::quiet::CHOICES;
 #[cfg(windows)]
@@ -85,7 +86,8 @@ pub struct App {
     engine: Engine,
     pub player: Player,
     pub hotkey: Option<&'static str>,
-    _hotkeys: Option<GlobalHotKeyManager>, // o atalho vale enquanto isto existir
+    hotkeys: Option<GlobalHotKeyManager>,
+    shortcuts: Option<win::ShortcutLease>,
     #[cfg(windows)]
     hwnd: isize,
     pub(crate) mics: Vec<(String, String)>,
@@ -163,16 +165,20 @@ impl App {
             fixer: get("corretor").filter(|k| [models::NONE, models::FILE].contains(&k.as_str()) || Kind::find(k).is_some()).unwrap_or(normal.fixer),
             fixer_file: get("corretor-arquivo").filter(|p| !p.is_empty()).map(PathBuf::from),
             open_listening: get("abrir-ouvindo").is_none_or(|v| v == "true"),
-            tray: get("bandeja").is_none_or(|v| v == "true"),
+            // O Dev antigo salvava a bandeja ligada mesmo sem uma escolha. Mude o padrão só uma vez.
+            tray: if CURRENT == Profile::Dev && get("bandeja-dev-1").is_none() {
+                normal.tray
+            } else {
+                get("bandeja").map_or(normal.tray, |v| v == "true")
+            },
         };
         #[cfg(unix)]
         win::set_main_window(cc);
         let offer_cohere = welcome::offer(first);
-        LISTENS.store(hold::available() && !offer_cohere && settings.open_listening, Relaxed);
+        let listen = !offer_cohere && settings.open_listening;
         #[cfg(windows)]
         quiet::watch(win::data_dir().join("volumes.txt"));
-        let dir = std::env::var_os("DITADOS_DIR").map(PathBuf::from);
-        let dir = dir.unwrap_or_else(|| PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join("Ditados"));
+        let dir = CURRENT.history();
         let lib = Library { dir };
         let items = lib.load();
         let sel = items.first().map_or(Sel::None, |i| Sel::Item(i.id.clone()));
@@ -206,22 +212,15 @@ impl App {
                 ctx.request_repaint();
             }
         }));
-        let hotkeys = if hold::available() { GlobalHotKeyManager::new().ok() } else { None };
-        let hotkey = hotkeys.as_ref().and_then(|m| {
-            let free = |k: &&(&str, Code)| m.register(HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), k.1)).is_ok();
-            HOTKEYS.iter().find(free).map(|k| k.0)
-        });
-        if hold::available() && hotkey.is_none() {
-            lock(&view).say(t::KEY_BUSY.with_key());
-        }
         let mut player = Player::default();
         player.speed = get("velocidade").and_then(|s| s.parse().ok()).filter(|&s: &usize| s < ditado::player::SPEEDS.len()).unwrap_or(0);
-        App {
+        let mut app = App {
             view,
             engine,
             player,
-            hotkey,
-            _hotkeys: hotkeys,
+            hotkey: None,
+            hotkeys: None,
+            shortcuts: None,
             #[cfg(windows)]
             hwnd,
             mics: engine::mics(),
@@ -244,7 +243,47 @@ impl App {
             was_live: false,
             was_focused: true,
             opened: channel(),
+        };
+        app.listen(listen);
+        app
+    }
+
+    fn listen(&mut self, on: bool) {
+        if !hold::available() || self.offer_cohere || on == LISTENS.load(Relaxed) {
+            return;
         }
+        let key = |code| HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
+        if on {
+            // Scripted tests have their own fake Alt and must not register desktop shortcuts.
+            if !cfg!(feature = "teste") || std::env::var_os("DITADO_TEST_LEASE").is_some() {
+                self.shortcuts = win::ShortcutLease::acquire();
+                if self.shortcuts.is_none() {
+                    lock(&self.view).say(t::SHORTCUT_OWNER.get());
+                    return;
+                }
+            }
+            if !cfg!(feature = "teste") {
+                self.hotkeys = GlobalHotKeyManager::new().ok();
+                self.hotkey = self.hotkeys.as_ref().and_then(|m| {
+                    HOTKEYS.iter().find(|k| m.register(key(k.1)).is_ok()).map(|k| k.0)
+                });
+                if self.hotkey.is_none() {
+                    lock(&self.view).say(t::KEY_BUSY.with_key());
+                }
+            }
+            LISTENS.store(true, Relaxed);
+        } else {
+            LISTENS.store(false, Relaxed);
+            if let Some(manager) = self.hotkeys.take()
+                && let Some((_, code)) = HOTKEYS.iter().find(|k| Some(k.0) == self.hotkey)
+            {
+                let _ = manager.unregister(key(*code));
+            }
+            self.hotkey = None;
+            self.shortcuts = None;
+        }
+        #[cfg(windows)]
+        tray::sync();
     }
 
     fn act(&mut self, ctx: &egui::Context, a: Act) {
@@ -263,11 +302,7 @@ impl App {
                 self.finding = false;
                 self.prefs.turn(on);
             }
-            Act::Listen(on) => {
-                LISTENS.store(hold::available() && on, Relaxed);
-                #[cfg(windows)]
-                tray::sync();
-            }
+            Act::Listen(on) => self.listen(on),
             #[cfg(windows)]
             Act::Say(s) => lock(&self.view).say(s),
             Act::Fixer(key) => {
@@ -765,6 +800,8 @@ impl eframe::App for App {
         }
         match crate::script::play(raw).as_deref() {
             Some("gravar") => self.engine.send(Cmd::Toggle),
+            Some("listen=0") => self.listen(false),
+            Some("listen=1") => self.listen(true),
             Some(a) if a.starts_with("alt=") => ditado::hold::FAKE.store(a[4..].parse().unwrap(), std::sync::atomic::Ordering::Relaxed),
             Some("abrir") => self.act(ctx, Act::Open(vec![std::env::var_os("DITADO_ARQUIVO").unwrap().into()])),
             _ => {}
@@ -805,6 +842,9 @@ impl eframe::App for App {
         s.set_string("corretor", v.fixer);
         s.set_string("corretor-arquivo", v.fixer_file.map_or(String::new(), |p| p.to_string_lossy().into_owned()));
         s.set_string("bandeja", v.tray.to_string());
+        if CURRENT == Profile::Dev {
+            s.set_string("bandeja-dev-1", "true".into());
+        }
         s.set_string("abrir-ouvindo", v.open_listening.to_string());
     }
 
@@ -817,6 +857,14 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if tray::take_toggle() {
+            let resume = !LISTENS.load(Relaxed);
+            self.listen(resume);
+            if resume && !LISTENS.load(Relaxed) {
+                tray::front(self.hwnd);
+            }
+        }
         self.prefs.updates.poll(ctx);
         #[cfg(feature = "teste")]
         ctx.request_repaint_after(Duration::from_millis(16));

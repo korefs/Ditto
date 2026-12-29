@@ -1,6 +1,7 @@
 //! O que precisa falar direto com o Windows: digitar no programa ativo e não roubar o foco dele.
 use crate::i18n as t;
 use crate::library::When;
+use crate::profile::{CURRENT, Profile};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// O nome por dentro do Windows. Outro programa conhecido, de área de transferência, também se chama Ditto: este não se mistura com o dele.
-pub const ID: &str = "ditto-ditado";
+pub const ID: &str = CURRENT.id();
 /// Com este argumento a janela abre minimizada: é assim que o Windows abre o programa ao iniciar a sessão.
 pub const MINIMIZED: &str = "--minimizado";
 /// O nome que o programa tinha antes.
@@ -35,36 +36,67 @@ fn window(title: &str) -> HWND {
 
 /// Falso se já existe uma janela aberta: nesse caso ela é mostrada. Se a aberta é da versão com o nome antigo, ela fecha e esta fica no lugar.
 pub fn only_instance(title: &str) -> bool {
-    let took = || {
-        // SAFETY: texto terminado em zero; o mutex fica aberto até o programa fechar.
-        unsafe {
-            let m = CreateMutexW(std::ptr::null(), 0, wide("tinyasr-ditado-instancia").as_ptr());
-            let old = GetLastError() == ERROR_ALREADY_EXISTS;
-            if old {
-                CloseHandle(m);
-            }
-            !old
-        }
-    };
-    if took() {
-        return true;
-    }
-    let w = window(title);
-    if !w.is_null() {
-        crate::tray::front(w as isize);
+    let instance = ShortcutLease::named(&format!("{ID}-instance"));
+    let existing = window(title);
+    if !existing.is_null() && (instance.is_none() || CURRENT == Profile::Stable) {
+        crate::tray::front(existing as isize);
         return false;
     }
+    let Some(instance) = instance else { return false };
     let old = window(OLD);
-    if !old.is_null() {
+    if CURRENT == Profile::Stable && !old.is_null() {
         unsafe { PostMessageW(old, WM_CLOSE, 0, 0) };
         for _ in 0..50 {
+            if window(OLD).is_null() { break; }
             std::thread::sleep(Duration::from_millis(100));
-            if took() {
-                return true;
-            }
+        }
+        if !window(OLD).is_null() { return false; }
+    }
+    // Keep the instance handle until process exit, even when dictation is paused.
+    std::mem::forget(instance);
+    true
+}
+
+/// The pre-profile app held this handle for its whole lifetime. It must also
+/// prevent new builds from reacting to the same physical keystroke.
+pub struct ShortcutLease(windows_sys::Win32::Foundation::HANDLE);
+
+impl ShortcutLease {
+    pub fn acquire() -> Option<Self> {
+        #[cfg(feature = "teste")]
+        if let Ok(name) = std::env::var("DITADO_TEST_LEASE") {
+            return Self::named(&format!("ditto-test-{name}"));
+        }
+        Self::named("tinyasr-ditado-instancia")
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        // Keep the allocation alive through GetLastError, even if the allocator calls Win32.
+        let name = wide(name);
+        // SAFETY: the name is NUL-terminated. Each non-null handle is owned once.
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            if handle.is_null() { return None; }
+            let lease = Self(handle);
+            (GetLastError() != ERROR_ALREADY_EXISTS).then_some(lease)
         }
     }
-    false
+}
+
+impl Drop for ShortcutLease {
+    fn drop(&mut self) {
+        // SAFETY: the handle comes from CreateMutexW and is never shared.
+        unsafe { CloseHandle(self.0); }
+    }
+}
+
+#[test]
+fn shortcut_ownership_transfers_only_after_release() {
+    let key = format!("ditto-test-{}", std::process::id());
+    let first = ShortcutLease::named(&key).unwrap();
+    assert!(ShortcutLease::named(&key).is_none());
+    drop(first);
+    assert!(ShortcutLease::named(&key).is_some());
 }
 
 /// Tamanho da janela na primeira vez, e o menor em que ela ainda serve.
@@ -113,7 +145,7 @@ pub fn data_dir() -> PathBuf {
 /// Na primeira vez com o nome novo, traz as escolhas que a pessoa já tinha feito.
 pub fn bring_settings(new: &Path) {
     let old = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("tinyasr-ditado").join("data").join("app.ron");
-    if !cfg!(feature = "teste") && !new.exists() && old.exists() {
+    if CURRENT == Profile::Stable && !cfg!(feature = "teste") && !new.exists() && old.exists() {
         let _ = new.parent().map(std::fs::create_dir_all);
         let _ = std::fs::copy(old, new);
     }
@@ -122,7 +154,13 @@ pub fn bring_settings(new: &Path) {
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Aqui o Gerenciador de Tarefas anota o que a pessoa desligou por lá.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const RUN_NAME: &str = if cfg!(feature = "teste") { "DittoTeste" } else { "DittoDitado" };
+const RUN_NAME: &str = if cfg!(feature = "teste") { "DittoTeste" } else {
+    match CURRENT {
+        Profile::Stable => "DittoDitado",
+        Profile::Nightly => "DittoDitadoNightly",
+        Profile::Dev => "DittoDitadoDev",
+    }
+};
 
 pub fn opens_at_login() -> bool {
     let read = |key: &str| {

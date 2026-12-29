@@ -16,6 +16,11 @@ const PAUSE: usize = 2;
 const QUIT: usize = 3;
 
 static WANTED: AtomicBool = AtomicBool::new(false);
+static TOGGLE: AtomicBool = AtomicBool::new(false);
+
+pub fn take_toggle() -> bool {
+    TOGGLE.swap(false, SeqCst)
+}
 /// Verdadeiro depois de t::QUIT.get(): aí fechar é fechar mesmo.
 static LEAVING: AtomicBool = AtomicBool::new(false);
 static PLACED: AtomicBool = AtomicBool::new(false);
@@ -161,7 +166,8 @@ fn place(w: HWND) {
         d.uCallbackMessage = CLICKED;
         d.hIcon = ICON.load(SeqCst) as _;
         let tip = if LISTENS.load(SeqCst) { t::TRAY_LISTENING.get() } else { t::TRAY_PAUSED.get() };
-        for (to, from) in d.szTip.iter_mut().zip(wide(tip)) {
+        let tip = tip.replace("Ditto", crate::profile::CURRENT.name());
+        for (to, from) in d.szTip.iter_mut().zip(wide(&tip)) {
             *to = from;
         }
         if cfg!(feature = "teste") {
@@ -192,8 +198,7 @@ fn act(what: usize) {
     match what {
         OPEN => front(main),
         PAUSE => {
-            LISTENS.fetch_xor(true, SeqCst);
-            sync();
+            TOGGLE.fetch_xor(true, SeqCst);
         }
         QUIT => {
             LEAVING.store(true, SeqCst);
@@ -210,7 +215,8 @@ fn menu(w: HWND) {
     unsafe {
         let m = CreatePopupMenu();
         let pause = if LISTENS.load(SeqCst) { t::PAUSE.get() } else { t::RESUME.get() };
-        for (id, name) in [(OPEN, t::OPEN_DITTO.get()), (PAUSE, pause), (0, ""), (QUIT, t::QUIT.get())] {
+        let open = t::OPEN_DITTO.get().replace("Ditto", crate::profile::CURRENT.name());
+        for (id, name) in [(OPEN, open.as_str()), (PAUSE, pause), (0, ""), (QUIT, t::QUIT.get())] {
             AppendMenuW(m, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, wide(name).as_ptr());
         }
         SetMenuDefaultItem(m, OPEN as u32, 0);

@@ -62,9 +62,9 @@ fn dir() -> PathBuf {
         return PathBuf::from(d).join("models");
     }
     #[cfg(unix)]
-    return win::data_dir().join("models");
+    return win::shared_dir().join("models");
     #[cfg(windows)]
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(win::ID).join("models")
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(crate::profile::Profile::Stable.id()).join("models")
 }
 
 impl Kind {
@@ -77,7 +77,12 @@ impl Kind {
     pub fn path(&self) -> Option<PathBuf> {
         let file = format!("{}.gguf", self.key);
         let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("models")));
-        near.into_iter().chain([dir()]).find_map(|d| within(&d, &file))
+        if cfg!(feature = "teste") {
+            return within(&dir(), &file);
+        }
+        let portable = (crate::profile::CURRENT == crate::profile::Profile::Dev)
+            .then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("app/models"));
+        near.into_iter().chain([dir()]).chain(portable).find_map(|d| within(&d, &file))
     }
 }
 
@@ -152,8 +157,12 @@ fn gb(bytes: u64) -> String {
 
 fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| t::fmt!("Não consegui criar a pasta dos modelos: {e}", "Could not create the model folder: {e}", "No se pudo crear la carpeta de modelos: {e}", "无法创建模型文件夹：{e}"))?;
+    let lease = OpenOptions::new().write(true).create(true).truncate(false)
+        .open(dir.join(format!("{}.lock", kind.key))).map_err(|e| e.to_string())?;
+    lease.try_lock().map_err(|_| t::MODEL_BUSY.get().to_owned())?;
     let part = dir.join(format!("{}.downloading", kind.key));
     let ready = dir.join(format!("{}.gguf", kind.key));
+    if ready.is_file() { return Ok(()); }
     let len = || fs::metadata(&part).map_or(0, |m| m.len());
     if len() > kind.bytes {
         let _ = fs::remove_file(&part);
@@ -300,6 +309,22 @@ fn build(recipe: &[u8], from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_downloads_do_not_touch_another_profiles_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let kind = &KINDS[0];
+        let lock = File::create(dir.path().join(format!("{}.lock", kind.key))).unwrap();
+        lock.try_lock().unwrap();
+        let part = dir.path().join(format!("{}.downloading", kind.key));
+        fs::write(&part, b"partial").unwrap();
+        let stop = AtomicBool::new(true);
+        assert_eq!(get(kind, dir.path(), &stop, &|_| {}), Err(t::MODEL_BUSY.get().into()));
+        assert_eq!(fs::read(part).unwrap(), b"partial");
+        drop(lock);
+        fs::write(dir.path().join(format!("{}.gguf", kind.key)), b"installed").unwrap();
+        assert!(get(kind, dir.path(), &stop, &|_| panic!()).is_ok());
+    }
 
     #[test]
     fn acha_o_modelo_tambem_na_pasta_de_antes() {

@@ -1,5 +1,6 @@
 use super::*;
 use ditado::update::{self, Channel, Status};
+use ditado::profile;
 use std::sync::{Arc, Mutex};
 
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -15,7 +16,7 @@ impl Default for Updates {
     fn default() -> Self {
         Self {
             channel: Channel::installed(),
-            automatic: update::DISTRIBUTED && !cfg!(feature = "teste"),
+            automatic: profile::UPDATES,
             last: None,
             status: Arc::new(Mutex::new(Status::Idle)),
         }
@@ -24,6 +25,7 @@ impl Default for Updates {
 
 impl Updates {
     pub fn load(&mut self, get: impl Fn(&str) -> Option<String>) {
+        if !profile::UPDATES { return; }
         if let Some(on) = get("auto-update").and_then(|s| s.parse().ok()) {
             self.automatic = on;
         }
@@ -40,7 +42,7 @@ impl Updates {
         storage.set_string("auto-update", self.automatic.to_string());
         // A manually installed binary should follow its own channel. Only keep
         // the user's choice on disk while a transition is pending.
-        if self.channel == Channel::installed() {
+        if !profile::UPDATES || self.channel == Channel::installed() || self.state() == Status::Ready {
             storage.remove_string("update-channel");
         } else {
             storage.set_string("update-channel", self.channel.key().into());
@@ -65,7 +67,7 @@ impl Updates {
     }
 
     fn start(&mut self, ctx: &egui::Context) {
-        if cfg!(feature = "teste") || matches!(self.state(), Status::Checking | Status::Downloading | Status::Ready) {
+        if !profile::UPDATES || matches!(self.state(), Status::Checking | Status::Downloading | Status::Ready) {
             return;
         }
         self.last = Some(Instant::now());
@@ -82,6 +84,11 @@ impl Updates {
 
     pub fn show(&mut self, ui: &mut Ui, pal: Palette) {
         section(ui, t::UPDATES.get(), pal);
+        let title = format!("{}  {}", t::VERSION.get(), profile::version());
+        if !profile::UPDATES {
+            setting(ui, &title, t::DEV_UPDATES.get(), 0., false, pal);
+            return;
+        }
         let state = self.state();
         let available = !matches!(state, Status::Checking | Status::Downloading | Status::Ready);
         let toggle = switch(ui, t::AUTO_UPDATE.get(), t::UPDATE_HINT.get(), self.automatic, false, pal);
@@ -109,8 +116,6 @@ impl Updates {
                 }
             });
         }
-        let version = update::NIGHTLY.unwrap_or(update::VERSION);
-        let title = format!("{}  {version}", t::VERSION.get());
         let r = setting(ui, &title, "", 154., true, pal);
         if small_button(ui, r, t::CHECK.get(), &title, available, pal) {
             self.start(ui.ctx());
@@ -154,6 +159,14 @@ mod tests {
     fn only_pending_channel_switches_override_the_installed_build() {
         let mut store = Memory::default();
         let mut settings = Updates::default();
+        if !profile::UPDATES {
+            settings.load(|k| Some(if k == "auto-update" { "true" } else { "nightly" }.into()));
+            assert!(!settings.automatic);
+            settings.start(&egui::Context::default());
+            assert!(settings.last.is_none());
+            assert_eq!(update::check(Channel::Stable, |_| panic!()), Status::Unavailable);
+            return;
+        }
         settings.save(&mut store);
         assert!(!store.0.contains_key("update-channel"));
 
@@ -169,7 +182,7 @@ mod tests {
         assert_eq!(after_restart.channel, other);
         assert!(!after_restart.automatic);
 
-        after_restart.channel = Channel::installed();
+        *after_restart.status.lock().unwrap() = Status::Ready;
         after_restart.save(&mut store);
         assert!(!store.0.contains_key("update-channel"));
     }

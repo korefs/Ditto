@@ -60,6 +60,10 @@ The executable is `target/release/Ditto`.
 
 ## Check the behavior you changed
 
+Local Cargo builds, including `--release`, run as **Ditto Dev** and cannot replace themselves through GitHub. Run `bash tools/build.sh run --locked --bin Ditto` in Git Bash on Windows or `cargo run --locked --bin Ditto` on Linux and macOS. The Dev version in Settings includes the Git revision when available. Leave `DITTO_REPOSITORY` and `DITTO_NIGHTLY` unset for development.
+
+For a scripted UI test, build with `--features teste`, set `DITADOS_DIR` to a disposable directory and provide synthetic audio via `DITADO_MIC` and `DITADO_PC`. Test builds disable updates and skip desktop hotkey registration.
+
 | Area | What to try |
 | --- | --- |
 | Dictation | Focus an empty document. With text preview enabled, hold Left Alt (Left Option on Mac), speak, then release. The final text should appear once at the cursor. Check a quick tap and a normal keyboard shortcut too. |

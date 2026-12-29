@@ -13,7 +13,7 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def mac_bundle(binary, output, version):
+def mac_bundle(binary, output, version, nightly):
     # Updating replaces this entire bundle to keep the signature intact.
     app = Path("target/Ditto.app")
     contents = app / "Contents"
@@ -39,7 +39,9 @@ def mac_bundle(binary, output, version):
         folder = contents / "Resources" / f"{lang}.lproj"
         folder.mkdir(exist_ok=True)
         (folder / "InfoPlist.strings").write_text(f'"NSMicrophoneUsageDescription" = "{prompt}";\n', encoding="utf-8")
-    plist = dict(CFBundleIdentifier="com.korefs.ditto", CFBundleName="Ditto", CFBundleExecutable="Ditto",
+    name = "Ditto Nightly" if nightly else "Ditto"
+    bundle_id = "com.korefs.ditto.nightly" if nightly else "com.korefs.ditto"
+    plist = dict(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable="Ditto",
                  CFBundlePackageType="APPL", CFBundleShortVersionString=version, CFBundleIconFile="Ditto",
                  CFBundleVersion=os.environ["GITHUB_RUN_NUMBER"], CFBundleDevelopmentRegion="en",
                  NSMicrophoneUsageDescription=prompts["en"], NSHighResolutionCapable=True)
@@ -55,31 +57,34 @@ def deb_version(version, channel, tag):
     return version
 
 
-def linux_deb(binary, output, version):
+def linux_deb(binary, output, version, nightly):
+    name = "Ditto Nightly" if nightly else "Ditto"
+    package = "ditto-nightly" if nightly else "ditto"
+    desktop_id = "ditto-ditado-nightly" if nightly else "ditto-ditado"
     with tempfile.TemporaryDirectory() as tmp:
         # dpkg-shlibdeps reads debian/control relative to its working directory.
         root = Path(tmp) / "debian/ditto"
         (root / "DEBIAN").mkdir(parents=True)
         (root.parent / "control").touch()
         for source, dest in [
-            (binary, "usr/bin/ditto"),
-            ("assets/icon.png", "usr/share/icons/hicolor/256x256/apps/ditto.png"),
-            ("LICENSES.md", "usr/share/doc/ditto/copyright"),
-            ("assets/NotoSansSC-OFL.txt", "usr/share/doc/ditto/NotoSansSC-OFL.txt"),
+            (binary, f"usr/bin/{package}"),
+            ("assets/icon.png", f"usr/share/icons/hicolor/256x256/apps/{package}.png"),
+            ("LICENSES.md", f"usr/share/doc/{package}/copyright"),
+            ("assets/NotoSansSC-OFL.txt", f"usr/share/doc/{package}/NotoSansSC-OFL.txt"),
         ]:
             path = root / dest
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, path)
             path.chmod(0o755 if source == binary else 0o644)
 
-        desktop = root / "usr/share/applications/ditto-ditado.desktop"
+        desktop = root / f"usr/share/applications/{desktop_id}.desktop"
         desktop.parent.mkdir(parents=True)
-        desktop.write_text("""[Desktop Entry]
+        desktop.write_text(f"""[Desktop Entry]
 Type=Application
-Name=Ditto
+Name={name}
 Comment=Ultrafast offline dictation
-Exec=/usr/bin/ditto
-Icon=ditto
+Exec=/usr/bin/{package}
+Icon={package}
 Terminal=false
 Categories=Utility;Accessibility;
 """, encoding="utf-8")
@@ -87,9 +92,9 @@ Categories=Utility;Accessibility;
 
         # ELF metadata covers linked libraries. The window stack also loads libraries at runtime.
         deps = subprocess.check_output(
-            ["dpkg-shlibdeps", "-O", "-edebian/ditto/usr/bin/ditto"], cwd=tmp, text=True
+            ["dpkg-shlibdeps", "-O", f"-edebian/ditto/usr/bin/{package}"], cwd=tmp, text=True
         ).strip().removeprefix("shlibs:Depends=")
-        (root / "DEBIAN/control").write_text(f"""Package: ditto
+        (root / "DEBIAN/control").write_text(f"""Package: {package}
 Version: {version}
 Architecture: amd64
 Section: sound
@@ -119,8 +124,9 @@ def main():
     dist.mkdir(exist_ok=True, parents=True)
     binary = Path("target/release/Ditto")
     out = dist / f"Ditto-{platform}"
+    nightly = os.environ["CHANNEL"] == "nightly"
     if platform.startswith("macos-"):
-        mac_bundle(binary, out.with_suffix(".zip"), version)
+        mac_bundle(binary, out.with_suffix(".zip"), version, nightly)
     elif platform.startswith("windows-"):
         shutil.copy2(binary.with_suffix(".exe"), out.with_suffix(".exe"))
     else:
@@ -128,7 +134,7 @@ def main():
         with tarfile.open(out.with_suffix(".tar.gz"), "w:gz") as archive:
             for source in (binary, Path("LICENSES.md"), Path("assets/NotoSansSC-OFL.txt")):
                 archive.add(source, arcname=source.name)
-        linux_deb(binary, out.with_suffix(".deb"), deb_version(version, os.environ["CHANNEL"], os.environ["TAG"]))
+        linux_deb(binary, out.with_suffix(".deb"), deb_version(version, os.environ["CHANNEL"], os.environ["TAG"]), nightly)
 
 
 if __name__ == "__main__":

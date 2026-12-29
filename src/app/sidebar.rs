@@ -28,7 +28,29 @@ fn brand(ui: &Ui, r: Rect, pal: Palette) {
             .collect();
         ui.painter().add(egui::Shape::closed_line(path, egui::Stroke::new(1.55, pal.ink)));
     }
-    line_at(ui.painter(), c + vec2(23., 0.), Align2::LEFT_CENTER, text("Ditto", 23., 700., pal.ink), 94.);
+    use ditado::profile::{CURRENT, Profile};
+    let compact = CURRENT == Profile::Nightly && r.width() < 196.;
+    let size = if compact { 19. } else { 23. };
+    let end = line_at(ui.painter(), c + vec2(23., 0.), Align2::LEFT_CENTER, text("Ditto", size, 700., pal.ink), 94.);
+    let (tag, width, color) = match CURRENT {
+        Profile::Stable => return,
+        Profile::Dev => ("DEV", 32., egui::Color32::from_rgb(255, 154, 57)),
+        Profile::Nightly => ("NIGHTLY", 53., egui::Color32::from_rgb(183, 143, 255)),
+    };
+    let center = c + vec2(29. + end + width / 2., 1.);
+    ui.painter().rect_filled(Rect::from_center_size(center, vec2(width, 17.)), 5., color);
+    line_at(ui.painter(), center, Align2::CENTER_CENTER, text(tag, 10., 700., egui::Color32::BLACK), width);
+}
+
+fn search_input(ui: &mut Ui, r: Rect, query: &mut String) -> egui::Response {
+    let input = r.shrink2(vec2(30., 0.));
+    let edit = egui::TextEdit::singleline(query)
+        .id_salt("busca")
+        .hint_text(if r.width() < 200. { t::FIND.get() } else { t::SEARCH.get() })
+        .min_size(input.size())
+        .align(Align2::LEFT_CENTER)
+        .frame(egui::Frame::NONE);
+    ui.put(input, edit)
 }
 
 impl App {
@@ -163,12 +185,7 @@ impl App {
     fn search_box(&mut self, ui: &mut Ui, r: Rect, pal: Palette, acts: &mut Vec<Act>) {
         panel(ui, r, pal.paper, if self.finding { pal.edge } else { pal.line });
         icon(ui.painter(), Icon::Search, r.left_center() + vec2(16., 0.), 13., pal.quiet, pal.paper);
-        let edit = egui::TextEdit::singleline(&mut self.query)
-            .id_salt("busca")
-            .hint_text(if r.width() < 200. { t::FIND.get() } else { t::SEARCH.get() })
-            .frame(egui::Frame::NONE)
-            .background_color(egui::Color32::TRANSPARENT);
-        let field = ui.put(r.shrink2(vec2(30., 6.)), edit);
+        let field = search_input(ui, r, &mut self.query);
         if self.focus_find {
             field.request_focus();
         }
@@ -287,5 +304,26 @@ impl App {
             acts.push(Act::Select(sel));
         }
         (r, b)
+    }
+}
+
+#[test]
+fn search_hint_and_query_are_vertically_centered() {
+    let ctx = egui::Context::default();
+    setup(&ctx);
+    for width in [176., 220.] {
+        let r = Rect::from_min_size(pos2(10., 20.), vec2(width, 34.));
+        for value in ["", "Reunião"] {
+            let mut query = value.to_owned();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                search_input(ui, r, &mut query);
+            });
+            out.textures_delta.clear();
+            let center = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if !t.galley.text().is_empty() => Some(t.pos.y + t.galley.rect.center().y),
+                _ => None,
+            }).expect("visible search text");
+            assert!((center - r.center().y).abs() <= 0.5, "width={width}, query={value:?}, center={center}");
+        }
     }
 }

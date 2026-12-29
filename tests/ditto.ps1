@@ -32,7 +32,10 @@ if($o -eq 'light'){
 }
 if($o -eq 'tray'){
  function See($h,$what){ $r=New-Object W+R; [void][W]::GetWindowRect($h,[ref]$r); "${what}: a vista $([W]::IsWindowVisible($h)), minimizada $([W]::IsIconic($h)), $($r.Rt-$r.L)x$($r.B-$r.T) em $($r.L),$($r.T)" }
- $z=[IntPtr]::Zero; $ron="$PSScriptRoot\out\tray\app.ron"; if(Test-Path $ron){ Remove-Item $ron }
+ $z=[IntPtr]::Zero; $ron="$PSScriptRoot\out\tray\app.ron"
+ New-Item -ItemType Directory -Force "$PSScriptRoot\out\tray" | Out-Null
+ $trayOn='{"bandeja":"true","bandeja-dev-1":"true"}'
+ $trayOn | Set-Content -LiteralPath $ron -NoNewline
  $p=Open 'tray' '1500:986,27'
  try { Wait 1300; $h=[W]::Find($p.Id,'Ditto'); See $h 'aberta'; Wait 1200; See $h 'botao de minimizar'; $w=[T]::Own($p.Id)
    $a=$p.TotalProcessorTime.TotalSeconds; Wait 2000; $p.Refresh()
@@ -44,10 +47,10 @@ if($o -eq 'tray'){
    [void][W]::ShowWindow($h,6); Wait 700; [void][W]::PostMessage($w,0x111,[IntPtr]3,$z); "sair escondido: fechou $($p.WaitForExit(4000)), codigo $($p.ExitCode)"
    Select-String -Path $ron -Pattern 'inner_size_points|bandeja' | ForEach-Object { $m=[regex]::Match($_.Line,'outer_position_pixels.{0,140}'); if($m.Success){ $m.Value } else { $_.Line.Trim() } } }
  finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
- $keep=Get-Content $ron -Raw; Remove-Item $ron # sem lugar guardado, a janela do teste nasce fora da tela
+ $keep=Get-Content $ron -Raw; $trayOn | Set-Content -LiteralPath $ron -NoNewline # sem lugar guardado, a janela do teste nasce fora da tela
  $p=Open 'tray' '1500:1054,27;3500:1054,27'
  try { Wait 1300; $h=[W]::Find($p.Id,'Ditto'); See $h 'aberta'; Wait 1200; "X: continua aberto $(-not $p.HasExited)"; See $h 'X'; [void][W]::PostMessage([T]::Own($p.Id),0x8001,$z,[IntPtr]0x202); Wait 500; See $h 'clique no icone'
-   Wait 1200; See $h 'X de novo'; [void][W]::PostMessage([T]::Own($p.Id),0x111,[IntPtr]3,$z); "sair: fechou $($p.WaitForExit(4000))"; Remove-Item $ron }
+   Wait 1200; See $h 'X de novo'; [void][W]::PostMessage([T]::Own($p.Id),0x111,[IntPtr]3,$z); "sair: fechou $($p.WaitForExit(4000))"; $trayOn | Set-Content -LiteralPath $ron -NoNewline }
  finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
  $env:DITADO_ROTEIRO=''; $p=Start-Process "$PSScriptRoot\app\Ditto.exe" -ArgumentList '--minimizado' -PassThru; $t=[Diagnostics.Stopwatch]::StartNew(); $was=''
  try { while($t.ElapsedMilliseconds -lt 3000){ $h=[W]::Find($p.Id,'Ditto'); $is="a vista $([W]::IsWindowVisible($h) -and -not [W]::IsIconic($h) -and -not [T]::Cloaked($h)), na barra $([W]::IsWindowVisible($h) -and -not [T]::Cloaked($h))"; if($is -ne $was){ $was=$is; "com --minimizado, $($t.ElapsedMilliseconds) ms: $is" }; Start-Sleep -Milliseconds 5 }

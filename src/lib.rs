@@ -10,6 +10,7 @@ pub mod live;
 pub mod media;
 pub mod models;
 pub mod player;
+pub mod profile;
 pub mod quiet;
 pub mod resample;
 pub mod ring;

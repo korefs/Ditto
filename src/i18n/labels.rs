@@ -276,6 +276,10 @@ labels! {
     COHERE_HINT = "O modelo revisa o áudio no seu dispositivo. O download de 528 MB é opcional. Você pode baixá-lo depois em Configurações → Correção.", "The model reviews audio on your device. The 528 MB download is optional. You can get it later in Settings → Correction.", "El modelo revisa el audio en tu dispositivo. La descarga de 528 MB es opcional. Puedes hacerla después en Ajustes → Corrección.", "此模型在本机校对录音。下载大小为 528 MB。你也可以稍后在设置中的纠错页面下载。";
     NOT_NOW = "Agora não", "Not now", "Ahora no", "暂不下载";
     UPDATES = "Atualizações", "Updates", "Actualizaciones", "更新";
+    DEV_UPDATES = "Atualizações desativadas no Ditto Dev.", "Updates are disabled in Ditto Dev.", "Actualizaciones desactivadas en Ditto Dev.", "本地版本已关闭更新。";
+    SHORTCUT_OWNER = "Atalhos indisponíveis. Pause os atalhos no outro Ditto primeiro.", "Shortcuts unavailable. Pause shortcuts in the other Ditto first.", "Atajos no disponibles. Pausa los atajos en el otro Ditto primero.", "无法使用快捷键。请先暂停其他 Ditto。";
+    SHARED_MODEL = "Compartilhado", "Shared", "Compartido", "共用";
+    MODEL_BUSY = "Modelo em uso. Tente novamente mais tarde.", "Model in use. Try again later.", "Modelo en uso. Inténtalo más tarde.", "模型正在使用，请稍后重试。";
     AUTO_UPDATE = "Atualizações automáticas", "Automatic updates", "Actualizaciones automáticas", "自动更新";
     UPDATE_HINT = "Baixa do GitHub e aplica na próxima abertura.", "Download from GitHub and apply on the next launch.", "Descarga desde GitHub al iniciar y aplica al volver a abrir.", "从 GitHub 下载，下次启动时生效。";
     CHANNEL = "Canal de atualização", "Update channel", "Canal de actualización", "更新通道";
