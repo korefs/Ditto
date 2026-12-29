@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import package
 import release
 
 
@@ -47,9 +48,15 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 release.release_tag(env | dict(TAG=wrong))
 
+    def test_debian_versions_distinguish_nightly_runs_and_retries(self):
+        self.assertEqual(package.deb_version(self.version, "stable", self.tag), self.version)
+        for build in ["14.1", "14.2", "15.1"]:
+            self.assertEqual(package.deb_version(self.version, "nightly", f"nightly-{build}"),
+                             f"{self.version}~nightly.{build}")
+
     def test_publish_only_verified_sets_and_never_mark_nightly_latest(self):
         for channel in ["stable", "nightly"]:
-            for failure in [None, "missing", "corrupt", "unfinished", "changed"]:
+            for failure in [None, "missing", "missing-deb", "corrupt", "unfinished", "changed"]:
                 with self.subTest(channel=channel, failure=failure):
                     self.simulate(channel, failure)
 
@@ -72,6 +79,9 @@ class ReleaseTests(unittest.TestCase):
 
         def upload(args, **kwargs):
             self.assertEqual(args[:4], ["gh", "release", "upload", tag])
+            deb = Path("dist/Ditto-linux-x86_64.deb")
+            self.assertIn(str(deb), args)
+            self.assertIn(f"{sha256(deb.read_bytes()).hexdigest()}  {deb.name}", Path("dist/SHA256SUMS").read_text())
             draft["assets"] = [dict(name=f.name, state="uploaded", digest="sha256:" + sha256(f.read_bytes()).hexdigest())
                                for f in Path("dist").iterdir()]
             if failure == "corrupt":
@@ -87,6 +97,8 @@ class ReleaseTests(unittest.TestCase):
                 os.chdir(directory)
                 Path("dist").mkdir()
                 for name in release.FILES:
+                    if failure == "missing-deb" and name.endswith(".deb"):
+                        continue
                     if failure == "missing" and "aarch64" in name:
                         continue
                     Path("dist", name).write_bytes(name.encode())

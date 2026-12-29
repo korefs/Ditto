@@ -24,11 +24,14 @@ Choose a [stable release](https://github.com/korefs/Ditto/releases/latest) or tr
 | Platform | Download | Getting started |
 | --- | --- | --- |
 | Windows x64 | `Ditto-windows-x86_64.exe` | Run it from a folder you can write to. |
+| Debian / Ubuntu x64 | `Ditto-linux-x86_64.deb` | Run `sudo apt install ./Ditto-linux-x86_64.deb` in the download folder, then launch Ditto from the app menu. |
 | Linux x64 | `Ditto-linux-x86_64.tar.gz` | Extract the archive and run `./Ditto` in an X11 session. |
 | Mac with Apple silicon (M1 or newer) | `Ditto-macos-aarch64.zip` | Unzip and move Ditto to Applications. |
 | Intel Mac | `Ditto-macos-x86_64.zip` | Unzip and move Ditto to Applications. |
 
-On macOS, allow microphone access, Input Monitoring for the Option key, and Accessibility for typing. The macOS bundles are ad hoc signed and have not been notarized by Apple. On Linux, use X11 for system-wide dictation. On Debian and Ubuntu, run `sudo apt install libxkbcommon-x11-0 curl` for keyboard support and optional model downloads. Under native Wayland you can record and import audio, but global shortcuts and typing into other apps are disabled.
+On macOS, allow microphone access, Input Monitoring for the Option key, and Accessibility for typing. The macOS bundles are ad hoc signed and have not been notarized by Apple. On Linux, use X11 for system-wide dictation. Under native Wayland you can record and import audio, but global shortcuts and typing into other apps are disabled.
+
+The `.deb` installs Ditto system-wide. To update, download the new package and repeat the install command. For in-app updates, use the `.tar.gz` in a writable folder. On Debian and Ubuntu, install `libxkbcommon-x11-0` and `curl` when using the archive.
 
 Ditto follows your system language. The interface supports English, Brazilian Portuguese, Spanish, and Simplified Chinese, with English as the fallback. Change it in **Settings → General → Interface language**. The dictation language has its own selector.
 

@@ -101,6 +101,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config cmake libasound2-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
+          sudo apt-get install -y dpkg-dev desktop-file-utils
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -122,6 +123,11 @@ jobs:
           else
             python3 .github/scripts/package.py
           fi
+      - name: Check Debian package and dependencies
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb --info dist/Ditto-linux-x86_64.deb
+          apt-get --simulate install --no-install-recommends ./dist/Ditto-linux-x86_64.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ditto-${{ matrix.platform }}

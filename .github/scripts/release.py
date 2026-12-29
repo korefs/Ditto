@@ -11,6 +11,7 @@ import tomllib
 FILES = {
     "Ditto-windows-x86_64.exe",
     "Ditto-linux-x86_64",
+    "Ditto-linux-x86_64.deb",
     "Ditto-linux-x86_64.tar.gz",
     "Ditto-macos-aarch64.zip",
     "Ditto-macos-x86_64.zip",

@@ -25,7 +25,8 @@ Nightlies use `nightly-<workflow run number>.<attempt>`. They are GitHub pre-rel
 
 ## Distribution and updates
 
-- Windows and Linux update from the raw native binary. The Linux tarball also includes license notices and preserves executable permissions.
+- Windows and portable Linux installations update from the raw native binary. The Linux tarball also includes license notices and preserves executable permissions.
+- Both channels include `Ditto-linux-x86_64.deb` for Debian and Ubuntu amd64. The Linux runner builds the package with `dpkg-deb`, validates the desktop entry and simulates installation with APT. Stable uses the Cargo version. A Nightly such as `0.10.0~nightly.14.2` sorts before Stable `0.10.0`. Install newer packages with `sudo apt install ./Ditto-linux-x86_64.deb` because APT manages `/usr/bin/ditto`.
 - macOS builds use separate Apple silicon and Intel runners. Each archive includes an ad hoc signed application, localized microphone usage descriptions and license notices. Distribution with Developer ID and Apple notarization requires the maintainer's Apple credentials.
 - [The updater](../src/update.rs) reads the [GitHub release API](https://docs.github.com/en/rest/releases/releases), selects the matching platform, verifies the exact length and SHA-256 [asset digest](https://docs.github.com/en/rest/releases/assets), and stages the update in a temporary directory. The running session continues uninterrupted. Quit Ditto completely and reopen to use the new version. On Windows, use **Quit** in the tray menu.
 - The GitHub release and its digest share the same trust boundary. Verification detects corrupted or incomplete downloads. It cannot protect against a compromised publisher. The release job also uploads `SHA256SUMS` for manual checks.

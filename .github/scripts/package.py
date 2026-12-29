@@ -6,6 +6,7 @@ import plistlib
 import shutil
 import subprocess
 import tarfile
+import tempfile
 
 
 def run(*args):
@@ -48,6 +49,61 @@ def mac_bundle(binary, output, version):
     run("ditto", "-c", "-k", "--keepParent", app, output)
 
 
+def deb_version(version, channel, tag):
+    if channel == "nightly":
+        return f"{version}~nightly.{tag.removeprefix('nightly-')}"
+    return version
+
+
+def linux_deb(binary, output, version):
+    with tempfile.TemporaryDirectory() as tmp:
+        # dpkg-shlibdeps reads debian/control relative to its working directory.
+        root = Path(tmp) / "debian/ditto"
+        (root / "DEBIAN").mkdir(parents=True)
+        (root.parent / "control").touch()
+        for source, dest in [
+            (binary, "usr/bin/ditto"),
+            ("assets/icon.png", "usr/share/icons/hicolor/256x256/apps/ditto.png"),
+            ("LICENSES.md", "usr/share/doc/ditto/copyright"),
+            ("assets/NotoSansSC-OFL.txt", "usr/share/doc/ditto/NotoSansSC-OFL.txt"),
+        ]:
+            path = root / dest
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, path)
+            path.chmod(0o755 if source == binary else 0o644)
+
+        desktop = root / "usr/share/applications/ditto-ditado.desktop"
+        desktop.parent.mkdir(parents=True)
+        desktop.write_text("""[Desktop Entry]
+Type=Application
+Name=Ditto
+Comment=Ultrafast offline dictation
+Exec=/usr/bin/ditto
+Icon=ditto
+Terminal=false
+Categories=Utility;Accessibility;
+""", encoding="utf-8")
+        run("desktop-file-validate", desktop)
+
+        # ELF metadata covers linked libraries. The window stack also loads libraries at runtime.
+        deps = subprocess.check_output(
+            ["dpkg-shlibdeps", "-O", "-edebian/ditto/usr/bin/ditto"], cwd=tmp, text=True
+        ).strip().removeprefix("shlibs:Depends=")
+        (root / "DEBIAN/control").write_text(f"""Package: ditto
+Version: {version}
+Architecture: amd64
+Section: sound
+Priority: optional
+Maintainer: Ditto maintainers <korefs@users.noreply.github.com>
+Homepage: https://github.com/korefs/Ditto
+Depends: {deps}, libx11-6, libxkbcommon-x11-0, libxi6, libxcursor1, libxrandr2, libgl1, libegl1, libwayland-client0
+Recommends: curl, ffmpeg, xdg-utils
+Description: Ultrafast offline dictation
+ Transcribe speech locally and insert text at the cursor on X11.
+""", encoding="utf-8")
+        run("dpkg-deb", "--root-owner-group", "-Zxz", "-z3", "--build", root, output)
+
+
 def main():
     platform = os.environ["PLATFORM"]
     host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
@@ -72,6 +128,7 @@ def main():
         with tarfile.open(out.with_suffix(".tar.gz"), "w:gz") as archive:
             for source in (binary, Path("LICENSES.md"), Path("assets/NotoSansSC-OFL.txt")):
                 archive.add(source, arcname=source.name)
+        linux_deb(binary, out.with_suffix(".deb"), deb_version(version, os.environ["CHANNEL"], os.environ["TAG"]))
 
 
 if __name__ == "__main__":
