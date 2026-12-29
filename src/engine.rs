@@ -50,6 +50,8 @@ pub enum Cmd {
 #[derive(Clone)]
 pub struct Settings {
     pub lang: String,
+    pub kirinki: bool,
+    pub processor: crate::kirinki::Processor,
     pub mic: Option<String>, // None: o padrão do Windows
     pub hear: [bool; 2],     // muda também durante a gravação
     pub type_out: bool,
@@ -69,7 +71,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: "pt".into(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: crate::profile::CURRENT.tray_by_default() }
+        Settings { lang: "pt".into(), kirinki: false, processor: Default::default(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: crate::profile::CURRENT.tray_by_default() }
     }
 }
 
@@ -117,13 +119,16 @@ pub struct View {
     pub fresh: Option<String>, // acabou de ficar pronta: a janela mostra
     pub note: Option<(String, Instant)>,
     pub fixer: fix::State,
+    pub(crate) kirinki: Option<crate::kirinki::Client>,
+    pub kirinki_loading: bool,
+    pub processing: crate::kirinki::Status,
     pub fetch: Option<Fetch>,
     next_key: u64,
 }
 
 impl View {
     pub fn new(settings: Settings, items: Vec<Item>) -> View {
-        View { phase: Phase::Loading, settings, now: None, jobs: Vec::new(), items, fresh: None, note: None, fixer: fix::State::Off, fetch: None, next_key: 1 }
+        View { phase: Phase::Loading, settings, now: None, jobs: Vec::new(), items, fresh: None, note: None, fixer: fix::State::Off, kirinki: None, kirinki_loading: false, processing: Default::default(), fetch: None, next_key: 1 }
     }
     pub fn say(&mut self, s: impl Into<String>) {
         self.note = Some((s.into(), Instant::now()));
@@ -153,7 +158,7 @@ fn threads() -> usize {
 
 // os modelos vão dentro do programa: ele abre de qualquer pasta
 static ASR: &[u8] = include_bytes!("../models/en-es-it-pt.tzf");
-static VAD: &[u8] = include_bytes!("../models/silero_vad.onnx");
+pub(crate) static VAD: &[u8] = include_bytes!("../models/silero_vad.onnx");
 static LID: &[u8] = include_bytes!("../models/tinylid.bin");
 
 pub fn load_models() -> Result<Models, String> {
@@ -182,6 +187,10 @@ impl Engine {
         for path in lib.orphans() {
             let id = path.file_stem().and_then(|s| s.to_str()).map(String::from);
             e.add(path, id, None);
+        }
+        if lock(&view).settings.kirinki {
+            let w = wake.clone();
+            crate::kirinki::select(view.clone(), true, move || w());
         }
         std::thread::spawn(move || {
             let broken = |e: String| {
@@ -348,7 +357,7 @@ impl Source<'_> {
 }
 
 const NAMES: [t::Label; 2] = [t::MIC_NAME, t::PC_NAME];
-/// Quanto se espera pela correção depois de parar. Passou disso, vai o texto do TinyASR.
+/// Quanto se espera pela correção depois de parar. Passou disso, vai a transcrição original.
 const PATIENCE: Duration = Duration::from_secs(6);
 const KEPT: t::Label = t::HISTORY_ONLY;
 const QUIET: t::Label = t::SILENT;
@@ -357,7 +366,7 @@ const QUIET: t::Label = t::SILENT;
 /// `None`: descartada, ou ninguém falou. `next`: o que a pessoa pediu enquanto a correção terminava.
 #[allow(clippy::too_many_arguments)]
 fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, held: bool, typist: &mut Option<Typist>, next: &mut Option<Cmd>) -> Result<Option<(Item, Option<String>)>, String> {
-    let set = lock(view).settings.clone();
+    let (set, kirinki) = { let v = lock(view); (v.settings.clone(), v.kirinki.clone()) };
     std::fs::create_dir_all(&lib.dir).map_err(|e| t::fmt!("Não consegui criar a pasta {}: {e}", "Could not create folder {}: {e}", "No se pudo crear la carpeta {}: {e}", "无法创建文件夹 {}：{e}", lib.dir.display()))?;
     let when = win::now();
     let id = lib.new_id(when);
@@ -371,7 +380,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         opened += 1;
         let (stream, rate) = listen(side, set.mic.as_deref(), opened, tx.clone(), view)?;
         let from = samples(since.elapsed());
-        let live = Live::new(models, &set.lang, rate, from as f64 / RATE as f64, side == MIC)?;
+        let live = Live::recognizer(models, &set.lang, rate, from as f64 / RATE as f64, side == MIC, kirinki.clone())?;
         Ok(Source { stream: Some(stream), opened, live, hz: rate, wave: Vec::new(), fed: Instant::now(), from, got: 0 })
     };
     let wanted = || {
@@ -745,31 +754,48 @@ fn transcribe(models: &Models, lid: Option<&lid::Model>, view: &Shared, lib: &Li
     if x.is_empty() {
         return Err(t::BAD_MEDIA.get().into());
     }
-    let chosen = lock(view).settings.lang.clone();
+    let (chosen, kirinki) = { let v = lock(view); (v.settings.lang.clone(), v.kirinki.clone()) };
     let heard = || lid?.detect(&x, &models.langs()).filter(|l| l.1 >= 0.6).map(|l| l.0);
     let lang = job.lang.clone().or_else(heard).unwrap_or(chosen);
-    let mut t = Transcription::new(models, &lang, DEFAULT_BEAM)?;
     let mut done = Vec::new();
     let mut read = 0;
-    loop {
-        read += x.len();
-        let end = x.is_empty();
-        if end {
-            t.finish();
-        } else {
-            t.push(&x);
-        }
-        while let Some(w) = t.next() {
-            add_words(&mut done, &w, 0.0, false);
-            let share = total.map_or(0.0, |s| (t.position() as f64 / s).clamp(0.0, 1.0)) as f32;
-            if !go_on(share) {
-                return Ok(None);
+    if let Some(client) = kirinki {
+        let mut stream = crate::kirinki::Stream::new(client, models, &lang, 0.0, false, false)?;
+        let mut open = Open::default();
+        while !x.is_empty() {
+            for chunk in x.chunks(RATE as usize) {
+                let share = total.map_or(0.0, |s| (read as f64 / RATE as f64 / s).clamp(0.0, 1.0)) as f32;
+                if !go_on(share) {
+                    return Ok(None);
+                }
+                stream.push(chunk, &mut done, &mut open);
+                read += chunk.len();
             }
+            x = sound.read(10 * RATE as usize);
         }
-        if end {
-            break;
+        stream.finish(&mut done);
+    } else {
+        let mut t = Transcription::new(models, &lang, DEFAULT_BEAM)?;
+        loop {
+            read += x.len();
+            let end = x.is_empty();
+            if end {
+                t.finish();
+            } else {
+                t.push(&x);
+            }
+            while let Some(w) = t.next() {
+                add_words(&mut done, &w, 0.0, false);
+                let share = total.map_or(0.0, |s| (t.position() as f64 / s).clamp(0.0, 1.0)) as f32;
+                if !go_on(share) {
+                    return Ok(None);
+                }
+            }
+            if end {
+                break;
+            }
+            x = sound.read(10 * RATE as usize);
         }
-        x = sound.read(10 * RATE as usize);
     }
     if done.is_empty() {
         return Err(t::NO_SPEECH_FILE.get().into());

@@ -74,7 +74,7 @@ impl App {
                 x += 140.;
             }
         }
-        if hold::available() && !self.offer_cohere && !LISTENS.load(Relaxed) {
+        if hold::available() && !self.offer_model && !LISTENS.load(Relaxed) {
             let r = Rect::from_min_size(pos2(x, y - 15.), vec2(142., 30.));
             if button(ui, r, &t::LISTEN_AGAIN.with_key(), Some(Icon::MicOff), false, true).clicked() {
                 acts.push(Act::Listen(true));

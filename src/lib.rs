@@ -5,6 +5,7 @@ pub mod fix;
 pub mod glow;
 pub mod hold;
 pub mod i18n;
+pub mod kirinki;
 pub mod library;
 pub mod live;
 pub mod media;

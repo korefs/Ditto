@@ -74,6 +74,7 @@ pub enum Act {
     Listen(bool),
     #[cfg(windows)]
     Say(String),
+    Kirinki(bool),
     Fixer(&'static str),
     FixerFile,
     Fetch(&'static str),
@@ -105,7 +106,7 @@ pub struct App {
     pub copied: Option<Instant>,
     pub waveform: Waveform,
     pub prefs: Prefs,
-    offer_cohere: bool,
+    offer_model: bool,
     pub strip: strip::Strip,
     was_live: bool,
     was_focused: bool,
@@ -130,6 +131,8 @@ impl App {
         // até a 0.7.0 o texto no alto vinha desligado, e um clique sem querer calava a digitação: uma vez só, os dois voltam ao normal
         let new = get("texto-no-alto-1").is_none();
         let settings = Settings {
+            processor: ditado::kirinki::Processor::parse(get("processamento-kirinki").as_deref()),
+            kirinki: get("reconhecedor").as_deref() == Some(models::KIRINKI.key),
             lang: get("lingua").filter(|l| LANGS.iter().any(|x| x.0 == l)).unwrap_or_else(|| t::current().initial_dictation().into()),
             mic: get("microfone").filter(|m| !m.is_empty()),
             // o som do PC começa sempre desligado: com ele o ditado não digita, e é fácil esquecer ligado
@@ -162,7 +165,7 @@ impl App {
                 bend: share("vidro-distorcao").unwrap_or(normal.glass.bend),
                 tint: share("vidro-tom").unwrap_or(normal.glass.tint),
             },
-            fixer: get("corretor").filter(|k| [models::NONE, models::FILE].contains(&k.as_str()) || Kind::find(k).is_some()).unwrap_or(normal.fixer),
+            fixer: get("corretor").filter(|k| [models::NONE, models::FILE].contains(&k.as_str()) || Kind::find(k).is_some()).unwrap_or_else(|| if first && welcome::APPLE { models::NONE.into() } else { normal.fixer }),
             fixer_file: get("corretor-arquivo").filter(|p| !p.is_empty()).map(PathBuf::from),
             open_listening: get("abrir-ouvindo").is_none_or(|v| v == "true"),
             // O Dev antigo salvava a bandeja ligada mesmo sem uma escolha. Mude o padrão só uma vez.
@@ -174,8 +177,8 @@ impl App {
         };
         #[cfg(unix)]
         win::set_main_window(cc);
-        let offer_cohere = welcome::offer(first);
-        let listen = !offer_cohere && settings.open_listening;
+        let offer_model = welcome::offer(first);
+        let listen = !offer_model && settings.open_listening;
         #[cfg(windows)]
         quiet::watch(win::data_dir().join("volumes.txt"));
         let dir = CURRENT.history();
@@ -238,7 +241,7 @@ impl App {
             copied: None,
             waveform: Waveform::default(),
             prefs,
-            offer_cohere,
+            offer_model,
             strip: strip::Strip::default(),
             was_live: false,
             was_focused: true,
@@ -249,7 +252,7 @@ impl App {
     }
 
     fn listen(&mut self, on: bool) {
-        if !hold::available() || self.offer_cohere || on == LISTENS.load(Relaxed) {
+        if !hold::available() || self.offer_model || on == LISTENS.load(Relaxed) {
             return;
         }
         let key = |code| HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
@@ -305,6 +308,10 @@ impl App {
             Act::Listen(on) => self.listen(on),
             #[cfg(windows)]
             Act::Say(s) => lock(&self.view).say(s),
+            Act::Kirinki(on) => {
+                let ctx = ctx.clone();
+                ditado::kirinki::select(self.view.clone(), on, move || ctx.request_repaint());
+            }
             Act::Fixer(key) => {
                 let mut v = lock(&self.view);
                 v.settings.fixer = key.into();
@@ -323,7 +330,7 @@ impl App {
                 });
             }
             Act::Fetch(key) => {
-                if let Some(k) = Kind::find(key) {
+                if let Some(k) = Kind::find(key).or_else(|| [&models::KIRINKI, &models::COREML].into_iter().find(|k| k.key == key)) {
                     let ctx = ctx.clone();
                     models::fetch(k, self.view.clone(), move || ctx.request_repaint());
                 }
@@ -331,6 +338,22 @@ impl App {
             Act::StopFetch => {
                 if let Some(f) = lock(&self.view).fetch.take() {
                     f.stop.store(true, Relaxed);
+                }
+            }
+            Act::Forget(key) if key == models::COREML.key => {
+                if let Some(p) = models::COREML.path() {
+                    fix::erase(p);
+                }
+                lock(&self.view).settings.processor = ditado::kirinki::Processor::Cpu;
+                let ctx = ctx.clone();
+                ditado::kirinki::select(self.view.clone(), true, move || ctx.request_repaint());
+            }
+            Act::Forget(key) if key == models::KIRINKI.key => {
+                ditado::kirinki::select(self.view.clone(), false, || {});
+                for kind in [&models::KIRINKI, &models::COREML] {
+                    if let Some(p) = kind.path() {
+                        fix::erase(p);
+                    }
                 }
             }
             Act::Forget(key) => {
@@ -839,6 +862,8 @@ impl eframe::App for App {
         s.set_string("vidro-desfoque", v.glass.blur.to_string());
         s.set_string("vidro-distorcao", v.glass.bend.to_string());
         s.set_string("vidro-tom", v.glass.tint.to_string());
+        s.set_string("processamento-kirinki", v.processor.key().into());
+        s.set_string("reconhecedor", if v.kirinki { models::KIRINKI.key } else { "tinyasr" }.into());
         s.set_string("corretor", v.fixer);
         s.set_string("corretor-arquivo", v.fixer_file.map_or(String::new(), |p| p.to_string_lossy().into_owned()));
         s.set_string("bandeja", v.tray.to_string());
@@ -926,7 +951,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         self.copied = self.copied.filter(|c| c.elapsed() < Duration::from_millis(1500));
-        if !self.offer_cohere { self.keys(&ctx, &v, &mut acts); }
+        if !self.offer_model { self.keys(&ctx, &v, &mut acts); }
 
         let all = ui.max_rect();
         ui.painter().rect_filled(all, 0.0, pal.paper);
@@ -974,10 +999,20 @@ impl eframe::App for App {
         let heard = if focused { None } else { strip::Heard::from(&v) };
         drop(v);
         strip::show(&mut self.strip, &ctx, heard);
-        if self.offer_cohere && let Some(download) = welcome::show(&ctx, pal) {
-            self.offer_cohere = false;
+        if self.offer_model && let Some(download) = welcome::show(&ctx, pal) {
+            self.offer_model = false;
             acts.push(Act::Listen(lock(&view).settings.open_listening));
-            if download {
+            if welcome::APPLE {
+                if download {
+                    if models::KIRINKI.path().is_some() {
+                        acts.push(Act::Kirinki(true));
+                    } else {
+                        self.prefs.choose(prefs::Tab::Dictation);
+                        acts.push(Act::Prefs(true));
+                        acts.push(Act::Fetch(models::KIRINKI.key));
+                    }
+                }
+            } else if download {
                 self.prefs.choose(prefs::Tab::Correction);
                 acts.push(Act::Prefs(true));
                 acts.push(Act::Fetch(models::KINDS[0].key));

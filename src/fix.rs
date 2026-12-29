@@ -1,5 +1,5 @@
-//! O segundo modelo: ouve de novo o que o TinyASR já escreveu e corrige. O TinyASR continua mostrando o texto ao vivo;
-//! aqui só chega fala já dita, em pedaços, para no fim faltar pouco. Sem modelo, com erro ou com demora, vale o texto do TinyASR.
+//! O corretor ouve a fala em pedaços enquanto o reconhecedor mostra o texto ao vivo.
+//! Sem modelo, com erro ou com demora, vale a transcrição original.
 use crate::i18n as t;
 use crate::engine::{Shared, lock};
 use crate::live::Sentence;
@@ -155,7 +155,7 @@ impl Loaded {
         if matches!(r, Err(Error::Unsupported(_))) && o.language.take().is_some() {
             r = self.session.run(pcm, &o); // há modelos que só descobrem a língua sozinhos
         }
-        // cortado ou repetindo sem parar vem como erro: aí vale o TinyASR
+        // cortado ou repetindo sem parar vem como erro: aí vale a transcrição original
         r.ok().map(|t| t.text.trim().to_string())
     }
 }
@@ -266,7 +266,7 @@ impl Take {
         self.base = (to * SEC) as u64;
     }
 
-    /// Acabou. `said` é tudo que o TinyASR ouviu; volta corrigido onde deu. `busy`: a pessoa já quer falar de novo.
+    /// Acabou. `said` é a transcrição original; volta corrigido onde deu. `busy`: a pessoa já quer falar de novo.
     pub fn finish(mut self, said: Vec<Sentence>, limit: Duration, mut busy: impl FnMut() -> bool) -> Vec<Sentence> {
         let until = Instant::now() + limit;
         self.cut(&said);
@@ -286,8 +286,8 @@ impl Take {
             let (from, to) = (group[0].from, group[group.len() - 1].to);
             let mid = |s: &Sentence| (s.at + s.end) / 2.0;
             let old: Vec<Sentence> = said.iter().filter(|s| mid(s) > from && mid(s) <= to).cloned().collect();
-            let tiny = old.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-            match texts.and_then(|t| accept(&t.join(" "), &tiny)) {
+            let original = old.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+            match texts.and_then(|t| accept(&t.join(" "), &original)) {
                 Some(new) if !old.is_empty() => out.extend(spread(&new, old[0].at, old[old.len() - 1].end)),
                 _ => out.extend(old),
             }
@@ -297,7 +297,7 @@ impl Take {
 }
 
 /// Frases do texto corrigido, com o tempo dividido pelo tamanho delas.
-fn spread(text: &str, at: f64, end: f64) -> Vec<Sentence> {
+pub(crate) fn spread(text: &str, at: f64, end: f64) -> Vec<Sentence> {
     let all = text.chars().count().max(1) as f64;
     let mut out: Vec<Sentence> = Vec::new();
     let mut seen = 0;
@@ -322,7 +322,7 @@ fn plain(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// O texto novo, arrumado, se dá para confiar nele. `old` é o do TinyASR, que ouviu a mesma coisa.
+/// O texto novo, arrumado, se dá para confiar nele. `old` é a transcrição original.
 fn accept(new: &str, old: &str) -> Option<String> {
     let new = steady(new);
     let words = |s: &str| s.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect::<Vec<_>>();

@@ -1,4 +1,4 @@
-//! Os modelos de correção: quais existem, onde ficam e como baixar. Eles não vão dentro do programa porque são grandes.
+//! Os modelos opcionais: quais existem, onde ficam e como baixar. Eles não vão dentro do programa porque são grandes.
 use crate::i18n as t;
 use crate::engine::{Settings, Shared, lock};
 use crate::win;
@@ -19,9 +19,29 @@ pub struct Kind {
     pub about: t::Label,
     url: &'static str, // presa a uma versão: o dono trocar o arquivo não muda o que se baixa
     pub bytes: u64,
-    sha: &'static str,
+    pub(crate) sha: &'static str,
     recipe: Option<&'static [u8]>, // o que falta para o motor conseguir abrir
 }
+
+pub static KIRINKI: Kind = Kind {
+    key: "kirinki-global",
+    name: "Kirinki-Global",
+    about: t::KIRINKI_DESC,
+    url: "https://huggingface.co/FeanorLabs/Kirinki-Global/resolve/89ee3f888432076d31830bc5373405cdd62b317a/portable/kirinki-global-v1.zip",
+    bytes: 133_233_274,
+    sha: "ac0e9efac7337aac28cd6973a9b3bb8741a36a7e578417e9153ed451063d39e9",
+    recipe: None,
+};
+
+pub static COREML: Kind = Kind {
+    key: "kirinki-coreml",
+    name: "Core ML",
+    about: t::COREML_ABOUT,
+    url: "https://huggingface.co/FeanorLabs/Kirinki-Global/resolve/89ee3f888432076d31830bc5373405cdd62b317a/coreml/kirinki-global-v1-badcb260076e723a.zip",
+    bytes: 135_108_008,
+    sha: "badcb260076e723a58c4e72f22c154459ff66406c8f55ce33a70bf4373e16b75",
+    recipe: None,
+};
 
 pub static KINDS: [Kind; 3] = [
     Kind {
@@ -68,6 +88,12 @@ fn dir() -> PathBuf {
 }
 
 impl Kind {
+    pub fn filename(&self) -> String {
+        let ext = if self.key == KIRINKI.key { "kbin" } else if self.key == COREML.key { "zip" } else { "gguf" };
+        format!("{}.{ext}", self.key)
+    }
+
+    /// Inclui apenas modelos de correção. O Kirinki é um reconhecedor independente.
     pub fn find(key: &str) -> Option<&'static Kind> {
         KINDS.iter().find(|k| k.key == key)
     }
@@ -75,7 +101,7 @@ impl Kind {
     /// O arquivo, se já está no PC: numa pasta "models" ao lado do programa, ou onde o Ditto baixa.
     /// Até a 0.9.0 as duas pastas se chamavam "modelos", e quem já tem um modelo lá não precisa baixar de novo.
     pub fn path(&self) -> Option<PathBuf> {
-        let file = format!("{}.gguf", self.key);
+        let file = self.filename();
         let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("models")));
         if cfg!(feature = "teste") {
             return within(&dir(), &file);
@@ -137,7 +163,19 @@ pub fn fetch(kind: &'static Kind, view: Shared, wake: impl Fn() + Send + Sync + 
         match get(kind, &dir(), &stop, &tell) {
             Ok(()) => {
                 let mut v = lock(&view);
+                if !v.fetch.as_ref().is_some_and(|f| Arc::ptr_eq(&f.stop, &stop)) {
+                    return;
+                }
                 v.fetch = None;
+                if kind.key == KIRINKI.key || kind.key == COREML.key {
+                    let activate = kind.key == KIRINKI.key || v.settings.kirinki;
+                    drop(v);
+                    wake();
+                    if activate {
+                        crate::kirinki::select(view, true, wake);
+                    }
+                    return;
+                }
                 v.settings.fixer = kind.key.into();
                 let path = chosen(&v.settings);
                 drop(v);
@@ -161,7 +199,7 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
         .open(dir.join(format!("{}.lock", kind.key))).map_err(|e| e.to_string())?;
     lease.try_lock().map_err(|_| t::MODEL_BUSY.get().to_owned())?;
     let part = dir.join(format!("{}.downloading", kind.key));
-    let ready = dir.join(format!("{}.gguf", kind.key));
+    let ready = dir.join(kind.filename());
     if ready.is_file() { return Ok(()); }
     let len = || fs::metadata(&part).map_or(0, |m| m.len());
     if len() > kind.bytes {
@@ -169,7 +207,7 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
     }
     // com receita, por um instante existem dois
     #[cfg(windows)]
-    let need = kind.bytes - len() + if kind.recipe.is_some() { kind.bytes } else { 0 } + 300_000_000;
+    let need = kind.bytes - len() + if kind.recipe.is_some() || kind.key == KIRINKI.key { kind.bytes } else { 0 } + 300_000_000;
     #[cfg(windows)]
     if let Some(free) = win::free_space(dir) && free < need {
         return Err(t::fmt!("Falta espaço no disco: precisa de {} livres", "Not enough space. Free up {}.", "No hay espacio suficiente. Libera {}.", "磁盘空间不足。需要 {} 可用空间。", gb(need)));
@@ -200,9 +238,13 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
         let _ = fs::remove_file(&part);
         return Err(t::CORRUPT_MODEL.get().into());
     }
-    if let Some(recipe) = kind.recipe {
+    if kind.recipe.is_some() || kind.key == KIRINKI.key {
         let new = dir.join(format!("{}.building", kind.key));
-        if let Err(e) = build(recipe, &part, &new) {
+        let result = match kind.recipe {
+            Some(recipe) => build(recipe, &part, &new),
+            None => crate::kirinki::unpack(&part, &new),
+        };
+        if let Err(e) = result {
             let _ = fs::remove_file(&new);
             return Err(t::fmt!("Não consegui preparar o modelo: {e}", "Could not prepare the model: {e}", "No se pudo preparar el modelo: {e}", "无法准备模型：{e}"));
         }
@@ -268,7 +310,7 @@ fn stream(kind: &Kind, part: &Path, had: u64, stop: &AtomicBool, tell: &(dyn Fn(
     r
 }
 
-fn hash(p: &Path) -> std::io::Result<String> {
+pub(crate) fn hash(p: &Path) -> std::io::Result<String> {
     let (mut f, mut h, mut buf) = (File::open(p)?, Sha256::new(), vec![0; 1 << 20]);
     loop {
         match f.read(&mut buf)? {

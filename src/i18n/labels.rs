@@ -1,5 +1,20 @@
 // Português (Brasil), English, Español, 简体中文
 labels! {
+    PROCESSING = "Processamento", "Processing", "Procesamiento", "处理方式";
+    PROCESS_AUTO = "Automático (recomendado)", "Automatic (recommended)", "Automático (recomendado)", "自动（推荐）";
+    PROCESS_TEST = "Testando o desempenho local…", "Testing local performance…", "Probando el rendimiento local…", "正在测试本机速度…";
+    PROCESS_BACKUP = "Aceleração indisponível. Usando CPU.", "Acceleration unavailable. Using CPU.", "Aceleración no disponible. Se usa la CPU.", "无法加速。正在使用 CPU。";
+    COREML_ABOUT = "Ativa a GPU e o Neural Engine.", "Enables GPU and Neural Engine.", "Activa la GPU y el Neural Engine.", "可使用 GPU 和 Neural Engine。";
+    RECOGNIZER = "Modelo de transcrição", "Transcription model", "Modelo de transcripción", "转写模型";
+    TINY_DESC = "Já incluído. Prévia rápida enquanto você fala.", "Built in. Fast previews as you speak.", "Incluido. Vista previa rápida al hablar.", "内置。说话时快速显示文字。";
+    KIRINKI_DESC = "Pode errar menos. A prévia demora mais.", "May improve accuracy. Slower previews.", "Puede reducir errores. Vista previa más lenta.", "转写可能更准确，预览需要更多时间。";
+    KIRINKI_APPLE = "Recomendado para Apple Silicon.", "Recommended for Apple silicon.", "Recomendado para Apple Silicon.", "推荐用于 Apple Silicon。";
+    KIRINKI_TITLE = "Usar o Kirinki-Global neste Mac?", "Use Kirinki-Global on this Mac?", "¿Usar Kirinki-Global en este Mac?", "在此 Mac 上使用 Kirinki-Global 吗？";
+    KIRINKI_HINT = "Recomendamos o Kirinki-Global para o seu Mac com Apple Silicon. Ele pode reduzir erros e mostra o texto em trechos. O download é de 133 MB. Você pode voltar ao TinyASR em Configurações → Ditado.", "We recommend Kirinki-Global for your Mac with Apple silicon. It may reduce errors and shows text in chunks. The download is 133 MB. Switch back to TinyASR in Settings → Dictation.", "Recomendamos Kirinki-Global para tu Mac con Apple Silicon. Puede reducir errores y muestra el texto por partes. La descarga es de 133 MB. Puedes volver a TinyASR en Ajustes → Dictado.", "推荐在 Apple Silicon Mac 上使用 Kirinki-Global。转写可能更准确，分段显示文字。下载大小为 133 MB。你可以在设置中的听写页面切换回 TinyASR。";
+    KIRINKI_READY = "O Kirinki-Global já está instalado. Recomendamos esse modelo para Apple Silicon. Você pode voltar ao TinyASR em Configurações → Ditado.", "Kirinki-Global is installed. We recommend it for Apple silicon. Switch back to TinyASR in Settings → Dictation.", "Kirinki-Global ya está instalado. Lo recomendamos para Apple Silicon. Puedes volver a TinyASR en Ajustes → Dictado.", "已安装 Kirinki-Global。推荐用于 Apple Silicon。你可以在设置中的听写页面切换回 TinyASR。";
+    DOWNLOAD_USE = "Baixar e usar", "Download and use", "Descargar y usar", "下载并使用";
+    USE_MODEL = "Usar Kirinki", "Use Kirinki", "Usar Kirinki", "使用 Kirinki";
+    KIRINKI_FAILED = "Não consegui abrir o Kirinki-Global. Voltei ao TinyASR.", "Could not open Kirinki-Global. Switched back to TinyASR.", "No se pudo abrir Kirinki-Global. Se volvió a TinyASR.", "无法打开 Kirinki-Global。已切换回 TinyASR。";
     SHOW_SIDEBAR = "Mostrar lateral (Ctrl+B)", "Show sidebar (Ctrl+B)", "Mostrar barra lateral (Ctrl+B)", "显示侧边栏 (Ctrl+B)";
     BACK_SHORTCUT = "Voltar ao Ditto (Ctrl+,)", "Back to Ditto (Ctrl+,)", "Volver a Ditto (Ctrl+,)", "返回 Ditto (Ctrl+,)";
     SETTINGS_SHORTCUT = "Configurações (Ctrl+,)", "Settings (Ctrl+,)", "Ajustes (Ctrl+,)", "设置 (Ctrl+,)";
@@ -233,7 +248,7 @@ labels! {
     LOWER_TO = "Abaixar para", "Lower to", "Bajar al", "降低至";
     CPU_UNSUPPORTED = "O processador deste PC não é compatível com os modelos de correção.", "This processor does not support correction models.", "Este procesador no admite modelos de corrección.", "此处理器不支持纠错模型。";
     OPENING_MODEL = "Abrindo o modelo...", "Opening model…", "Abriendo el modelo…", "正在打开模型…";
-    KEEP_TINY = "Mantém a transcrição original do TinyASR.", "Keep the original TinyASR transcript.", "Conserva la transcripción original de TinyASR.", "保留 TinyASR 的原始转写。";
+    KEEP_TINY = "Mantém a transcrição original.", "Keep the original transcript.", "Conserva la transcripción original.", "保留原始转写。";
     CANCEL = "Cancelar", "Cancel", "Cancelar", "取消";
     VERIFYING = "Conferindo o arquivo...", "Verifying file…", "Verificando el archivo…", "正在验证文件…";
     DELETE = "Apagar", "Delete", "Eliminar", "删除";

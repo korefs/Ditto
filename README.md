@@ -17,6 +17,17 @@ Click into a message, a document, or a code editor. Hold **Left Alt** (**Left Op
 
 Ditto includes a TinyASR language pack for **English, Portuguese, Spanish, and Italian**. Dictation runs on your CPU without an account, an API key, or an internet connection.
 
+### Choose your transcription model
+
+**TinyASR** is built in and selected by default. On compatible processors, open **Settings → Dictation → Transcription model** to download [Kirinki-Global](https://huggingface.co/FeanorLabs/Kirinki-Global) (133 MB). Once installed, Kirinki handles previews, recordings and file imports locally. It can improve accuracy, but previews arrive in chunks and may be slower, especially on x64. Sentence times are estimated within each chunk. The same four dictation languages are available with either model.
+
+New profiles on Apple silicon get a one-time invitation to use Kirinki. No download starts until you accept. Each profile remembers its choice, and switching back to TinyASR requires no download. If Kirinki cannot transcribe a chunk, Ditto retries it with TinyASR.
+
+With Kirinki selected, **Settings → Dictation → Processing** shows the active processor. **Automatic** compares warmed-up inference on a short synthetic signal and saves the result locally. It keeps the CPU available during setup and switches to acceleration for new recordings if the test is over 5% faster. You can also choose **CPU** or **GPU** directly. TinyASR and the optional correction model stay on the CPU.
+
+- **Windows** uses NVIDIA CUDA when available, with DirectCompute as an alternative on DirectX 11 hardware. **Linux** supports NVIDIA CUDA. Both use the portable Kirinki download and the installed graphics driver.
+- **Apple silicon with macOS 15 or later** offers a separate **Core ML** download (135 MB) for GPU and **Neural Engine** processing. Core ML can run parts of the model on the CPU. The portable model remains available for fallback.
+
 **[TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)** · [75 languages](vendor/tinyasr/README.md#models) · [Benchmark](https://dkaraush.github.io/tinyasr/benchmark.html) · [Live Demo](https://dkaraush.github.io/tinyasr/web/)
 
 ## Get Ditto
@@ -80,11 +91,11 @@ Try a ring that pulses above your words or ribbons that sweep down from the top 
 
 ## Optional correction with Cohere Nano and Parakeet
 
-On first launch, Ditto offers to download **Cohere Nano** once on compatible hardware. You can decline and install it later in **Settings → Correction**. For microphone-only dictation, a second model can listen to the audio again before Ditto inserts the final text. TinyASR keeps the live captions running.
+On first launch, Ditto offers **Cohere Nano** once on compatible hardware outside Apple silicon. You can install it later in **Settings → Correction**. For microphone-only dictation, a second model can listen to the audio again before Ditto inserts the final text. Your transcription model keeps the live captions running. Changing the transcription model preserves your correction preference.
 
 | Model | Best fit | Download |
 | --- | --- | ---: |
-| **TinyASR** alone | Live dictation with **No correction** | Built in |
+| **No correction** | Keep the selected model's transcript | Built in |
 | **Cohere Nano** | Recommended multilingual second pass | 528 MB |
 | **Parakeet PT-BR** | Brazilian Portuguese | 941 MB |
 | **Parakeet v3** | NVIDIA’s multilingual model | 740 MB |

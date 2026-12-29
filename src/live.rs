@@ -79,8 +79,13 @@ pub struct Open {
     pub tail: String,
 }
 
+enum Recognizer<'m> {
+    Tiny(Session<'m>),
+    Kirinki(Box<crate::kirinki::Stream<'m>>),
+}
+
 pub struct Live<'m> {
-    session: Session<'m>,
+    session: Recognizer<'m>,
     resampler: Resampler,
     from: f64,
     mic: bool,
@@ -91,10 +96,18 @@ pub struct Live<'m> {
 impl<'m> Live<'m> {
     /// `from`: quando esta fonte começou, em segundos da gravação.
     pub fn new(models: &'m Models, lang: &str, rate: u32, from: f64, mic: bool) -> Result<Self, String> {
+        Self::recognizer(models, lang, rate, from, mic, None)
+    }
+
+    pub(crate) fn recognizer(models: &'m Models, lang: &str, rate: u32, from: f64, mic: bool, client: Option<crate::kirinki::Client>) -> Result<Self, String> {
         let t = Instant::now();
         let opt = Options { clock: Some(Box::new(move || t.elapsed().as_secs_f64())), ..Options::default() };
         let open = Open { mic, ..Open::default() };
-        Ok(Live { session: Session::new(models, lang, opt)?, resampler: Resampler::new(rate), from, mic, done: Vec::new(), open })
+        let session = match client {
+            Some(c) => Recognizer::Kirinki(Box::new(crate::kirinki::Stream::new(c, models, lang, from, mic, true)?)),
+            None => Recognizer::Tiny(Session::new(models, lang, opt)?),
+        };
+        Ok(Live { session, resampler: Resampler::new(rate), from, mic, done: Vec::new(), open })
     }
 
     /// Recebe o som como veio do aparelho e devolve o mesmo em 16 kHz.
@@ -105,13 +118,23 @@ impl<'m> Live<'m> {
     }
 
     pub fn push_16k(&mut self, x: &[f32]) {
-        let ev = self.session.push(x);
-        self.apply(ev);
+        match &mut self.session {
+            Recognizer::Tiny(s) => {
+                let ev = s.push(x);
+                self.apply(ev);
+            }
+            Recognizer::Kirinki(s) => s.push(x, &mut self.done, &mut self.open),
+        }
     }
 
     pub fn finish(mut self) -> Vec<Sentence> {
-        let ev = self.session.finish();
-        self.apply(ev);
+        match self.session {
+            Recognizer::Tiny(ref mut s) => {
+                let ev = s.finish();
+                self.apply(ev);
+            }
+            Recognizer::Kirinki(s) => s.finish(&mut self.done),
+        }
         self.done
     }
 

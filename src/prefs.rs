@@ -98,7 +98,7 @@ pub fn show(app: &mut App, ui: &mut Ui, sheet: Rect, v: &mut View, pal: Palette,
         ui.add_space(if area.height() < 530. { 7. } else { 16. });
         match p.tab {
             Tab::General => general(p, ui, v, pal, acts),
-            Tab::Dictation => dictation(p, &mut app.mics, ui, v, pal),
+            Tab::Dictation => dictation(p, &mut app.mics, ui, v, pal, acts),
             Tab::Appearance => p.preview.show(ui, head, &mut v.settings, area.height(), pal),
             Tab::Correction => {
                 let intro = slot(ui, 26.);
@@ -169,7 +169,7 @@ fn general(p: &mut Prefs, ui: &mut Ui, v: &mut View, pal: Palette, acts: &mut Ve
     }
 }
 
-fn dictation(p: &mut Prefs, mics: &mut Vec<(String, String)>, ui: &mut Ui, v: &mut View, pal: Palette) {
+fn dictation(p: &mut Prefs, mics: &mut Vec<(String, String)>, ui: &mut Ui, v: &mut View, pal: Palette, acts: &mut Vec<Act>) {
     section(ui, t::INPUT.get(), pal);
     for (index, name, tip) in [(MIC, t::MICROPHONE.get(), ""), (PC, t::PC_AUDIO.get(), t::INCLUDE_PC.get())] {
         if index == PC && !cfg!(windows) { continue; }
@@ -188,6 +188,13 @@ fn dictation(p: &mut Prefs, mics: &mut Vec<(String, String)>, ui: &mut Ui, v: &m
                 .map_or(t::SYSTEM_DEFAULT.get(), |id| mics.iter().find(|m| &m.0 == id).map_or(t::UNAVAILABLE_DEVICE.get(), |m| m.1.as_str()));
             let open = dropdown(ui, end_of(r, 232., 34.), t::MICROPHONE.get(), name, v.now.is_none());
             crate::app::microphone_menu(&open, mics, v);
+        }
+    }
+    if fix::able() {
+        section(ui, t::RECOGNIZER.get(), pal);
+        recognizers(v, ui, pal, acts);
+        if v.settings.kirinki {
+            processing(v, ui, pal, acts);
         }
     }
     section(ui, t::TRANSCRIPT.get(), pal);
@@ -349,18 +356,12 @@ fn pair(ui: &Ui, r: Rect, names: [&str; 2], second: &mut bool, pal: Palette) {
     *second = index == 1;
 }
 
-/// Quem ouve de novo e corrige o texto do TinyASR antes de ele ser digitado.
-fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
-    const EACH: f32 = 72.0;
-    if !fix::able() {
-        setting(ui, t::NO_CORRECTION.get(), t::CPU_UNSUPPORTED.get(), 0., false, pal);
-        return;
-    }
-    let c = slot(ui, EACH * (KINDS.len() + 2) as f32 + 12.0);
-    panel(ui, c, pal.side, pal.line);
+/// Altura da linha de um modelo de transcrição ou correção.
+const EACH: f32 = 72.0;
+
+fn model_rows(c: Rect, pal: Palette) -> impl Fn(&Ui, usize, &str, &str, bool, f32) -> (Rect, bool) {
     let wide = c.width();
-    let active = models::chosen(set).map(|_| set.fixer.as_str());
-    let line = |ui: &Ui, i: usize, name: &str, about: &str, on: bool, keep: f32| {
+    move |ui: &Ui, i: usize, name: &str, about: &str, on: bool, keep: f32| {
         let r = Rect::from_min_size(c.min + vec2(6.0, 6.0 + EACH * i as f32), vec2(wide - 12.0, EACH));
         let resp = pick(ui, r, name, on, pal).on_hover_text(about);
         let at = pos2(r.left() + 19., r.center().y);
@@ -370,7 +371,108 @@ fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut
         }
         names(ui, Rect::from_min_max(pos2(r.left() + 36.0 - PAD, r.top()), r.max), name, about, keep, pal);
         (r, resp.clicked())
+    }
+}
+
+fn processing(v: &mut View, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
+    use ditado::kirinki::{Processor, Status, apple_available};
+    let apple = apple_available();
+    let installed = apple && models::COREML.path().is_some();
+    let active = match v.processing {
+        Status::Testing => t::PROCESS_TEST.get(),
+        Status::Unavailable => t::PROCESS_BACKUP.get(),
+        Status::Cpu | Status::NoGpu => "CPU",
+        Status::Cuda => "GPU · NVIDIA CUDA",
+        Status::DirectCompute => "GPU · DirectCompute",
+        Status::AppleGpu => "GPU · Core ML",
+        Status::Neural => "Neural Engine · Core ML",
     };
+    let r = setting(ui, t::PROCESSING.get(), active, 242., false, pal);
+    let enabled = v.now.is_none() && !v.kirinki_loading;
+    let open = dropdown(ui, end_of(r, 232., 34.), t::PROCESSING.get(), v.settings.processor.title(), enabled);
+    if enabled {
+        Popup::menu(&open).show(|ui| {
+            ui.set_min_width(open.rect.width() - 16.);
+            for p in [Processor::Auto, Processor::Cpu, Processor::Gpu, Processor::Neural] {
+                if p == Processor::Neural && !installed { continue; }
+                if p == Processor::Gpu && (v.processing == Status::NoGpu || (cfg!(target_os = "macos") && !installed)) { continue; }
+                let selected = p == v.settings.processor;
+                if choice(ui, selected, p.title()) && !selected {
+                    v.settings.processor = p;
+                    acts.push(Act::Kirinki(true));
+                }
+            }
+        });
+    }
+    if apple {
+        let k = &models::COREML;
+        let stage = v.fetch.as_ref().filter(|f| f.key == k.key).map(|f| &f.stage);
+        let busy = v.fetch.as_ref().is_some_and(|f| !matches!(f.stage, Stage::Failed(_)));
+        let (hint, caption, act) = match stage {
+            Some(Stage::Getting(p)) => (format!("{:.0}% · 135 MB", p * 100.), t::CANCEL.get().to_owned(), Act::StopFetch),
+            Some(Stage::Checking) => (t::VERIFYING.get().into(), t::CANCEL.get().into(), Act::StopFetch),
+            _ if installed => (k.about.get().into(), t::DELETE.get().into(), Act::Forget(k.key)),
+            Some(Stage::Failed(e)) => (e.clone(), t::DOWNLOAD.get().into(), Act::Fetch(k.key)),
+            None => {
+                let size = format!("{} MB", k.bytes / 1_000_000);
+                (k.about.get().into(), t::fmt!("Baixar {size}", "Download {size}", "Descargar {size}", "下载 {size}"), Act::Fetch(k.key))
+            }
+        };
+        let r = setting(ui, k.name, &hint, 154., true, pal);
+        let shared = installed && ditado::profile::CURRENT == ditado::profile::Profile::Dev;
+        let can = enabled && !shared && (!busy || matches!(stage, Some(Stage::Getting(_))));
+        let text = if shared { t::SHARED_MODEL.get() } else { &caption };
+        if small_button(ui, r, text, k.name, can, pal) {
+            acts.push(act);
+        }
+    }
+}
+
+fn recognizers(v: &View, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
+    let c = slot(ui, EACH * 2. + 12.);
+    panel(ui, c, pal.side, pal.line);
+    let line = model_rows(c, pal);
+    let on = v.settings.kirinki;
+    let k = &models::KIRINKI;
+    let here = k.path().is_some();
+    let stage = v.fetch.as_ref().filter(|f| f.key == k.key).map(|f| &f.stage);
+    if line(ui, 0, "TinyASR", t::TINY_DESC.get(), !on, PAD).1 && on {
+        acts.push(Act::Kirinki(false));
+    }
+    let hint = if cfg!(all(target_os = "macos", target_arch = "aarch64")) { t::KIRINKI_APPLE } else { k.about };
+    let size = format!("{} MB", k.bytes / 1_000_000);
+    let (about, button) = match stage {
+        Some(Stage::Getting(p)) => (format!("{:.0}% · {size}", p * 100.), t::CANCEL.get().to_owned()),
+        Some(Stage::Checking) => (t::VERIFYING.get().into(), t::CANCEL.get().into()),
+        _ if here => (if v.kirinki_loading { t::OPENING_MODEL } else { hint }.get().into(), t::DELETE.get().into()),
+        Some(Stage::Failed(e)) => (e.clone(), t::DOWNLOAD.get().into()),
+        None => (hint.get().into(), t::fmt!("Baixar {size}", "Download {size}", "Descargar {size}", "下载 {size}")),
+    };
+    let (r, clicked) = line(ui, 1, k.name, &about, on, 140.);
+    let shared = here && ditado::profile::CURRENT == ditado::profile::Profile::Dev;
+    let busy = v.fetch.as_ref().is_some_and(|f| !matches!(f.stage, Stage::Failed(_)));
+    let can = !shared && !v.kirinki_loading && (!busy || matches!(stage, Some(Stage::Getting(_))));
+    let caption = if shared { t::SHARED_MODEL.get() } else { &button };
+    if small_button(ui, r, caption, k.name, can, pal) {
+        acts.push(match stage {
+            Some(Stage::Getting(_)) => Act::StopFetch,
+            _ if here => Act::Forget(k.key),
+            _ => Act::Fetch(k.key),
+        });
+    } else if clicked && here && !on {
+        acts.push(Act::Kirinki(true));
+    }
+}
+
+fn fixers(set: &Settings, state: &State, fetch: Option<&models::Fetch>, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
+    if !fix::able() {
+        setting(ui, t::NO_CORRECTION.get(), t::CPU_UNSUPPORTED.get(), 0., false, pal);
+        return;
+    }
+    let c = slot(ui, EACH * (KINDS.len() + 2) as f32 + 12.0);
+    panel(ui, c, pal.side, pal.line);
+    let active = models::chosen(set).map(|_| set.fixer.as_str());
+    let line = model_rows(c, pal);
     let doing = |about: String| match state {
         State::Opening => t::OPENING_MODEL.get().into(),
         State::Failed(e) => e.clone(),
