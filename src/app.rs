@@ -6,6 +6,8 @@ use crate::{page, strip};
 use crate::waveform::Waveform;
 mod sidebar;
 mod welcome;
+#[cfg(target_os = "macos")]
+mod permissions;
 use ditado::engine::{self, Cmd, Engine, JobState, LANGS, MIC, PC, Phase, Settings, Shared, View, lock};
 use ditado::library::{Found, Item, Library, search};
 use ditado::hold::{self, LISTENS};
@@ -113,19 +115,41 @@ pub struct App {
     opened: (Sender<Vec<PathBuf>>, Receiver<Vec<PathBuf>>),
 }
 
+struct Startup {
+    prefs: Prefs,
+    first: bool,
+    theme: Option<bool>,
+}
+
+pub fn create(cc: &eframe::CreationContext) -> Box<dyn eframe::App> {
+    let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+    let mut prefs = Prefs::default();
+    prefs.language = get("ui-language").and_then(|l| t::LANGUAGES.into_iter().find(|lang| lang.code() == l));
+    t::select(prefs.language);
+    prefs.updates.load(get);
+    setup(&cc.egui_ctx);
+    // a língua é guardada desde a primeira versão: sem ela, é a primeira vez que o Ditto abre
+    let first = get("lingua").is_none();
+    // quem começa agora vê escuro; quem já usava e nunca escolheu continua com o do Windows
+    let theme = get("claro").and_then(|t| t.parse().ok()).or(first.then_some(false));
+    cc.egui_ctx.set_theme(theme.map_or(egui::ThemePreference::System, theme_of));
+    #[cfg(unix)]
+    win::set_main_window(cc);
+    let startup = Startup { prefs, first, theme };
+    #[cfg(target_os = "macos")]
+    if let Some(access) = permissions::Access::pending() {
+        return Box::new(permissions::Setup::new(startup, access));
+    }
+    if std::env::args().any(|a| a == win::MINIMIZED) {
+        cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+    Box::new(App::new(startup, &cc.egui_ctx, cc.storage, #[cfg(windows)] cc))
+}
+
 impl App {
-    pub fn new(cc: &eframe::CreationContext) -> Self {
-        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
-        let mut prefs = Prefs::default();
-        prefs.language = get("ui-language").and_then(|l| t::LANGUAGES.into_iter().find(|lang| lang.code() == l));
-        t::select(prefs.language);
-        prefs.updates.load(get);
-        setup(&cc.egui_ctx);
-        // a língua é guardada desde a primeira versão: sem ela, é a primeira vez que o Ditto abre
-        let first = get("lingua").is_none();
-        // quem começa agora vê escuro; quem já usava e nunca escolheu continua com o do Windows
-        let theme = get("claro").and_then(|t| t.parse().ok()).or(first.then_some(false));
-        cc.egui_ctx.set_theme(theme.map_or(egui::ThemePreference::System, theme_of));
+    fn new(startup: Startup, context: &egui::Context, storage: Option<&dyn eframe::Storage>, #[cfg(windows)] cc: &eframe::CreationContext) -> Self {
+        let Startup { prefs, first, theme } = startup;
+        let get = |k: &str| storage.and_then(|s| s.get_string(k));
         let share = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).filter(|v| (0.0..=1.0).contains(v));
         let normal = if first { Settings::default() } else { Settings::before() };
         // até a 0.7.0 o texto no alto vinha desligado, e um clique sem querer calava a digitação: uma vez só, os dois voltam ao normal
@@ -177,8 +201,6 @@ impl App {
                 get("bandeja").map_or(normal.tray, |v| v == "true")
             },
         };
-        #[cfg(unix)]
-        win::set_main_window(cc);
         let offer_model = welcome::offer(first);
         let listen = !offer_model && settings.open_listening;
         #[cfg(windows)]
@@ -188,7 +210,7 @@ impl App {
         let items = lib.load();
         let sel = items.first().map_or(Sel::None, |i| Sel::Item(i.id.clone()));
         let view: Shared = Arc::new(Mutex::new(View::new(settings, items)));
-        let ctx = cc.egui_ctx.clone();
+        let ctx = context.clone();
         let engine = Engine::start(view.clone(), lib, move || ctx.request_repaint());
 
         #[cfg(windows)]
@@ -202,7 +224,7 @@ impl App {
             if std::env::args().any(|a| a == win::MINIMIZED) {
                 tray::cloak(hwnd, true); // `logic` tira, quando ela já estiver minimizada
             }
-            let wake = cc.egui_ctx.clone();
+            let wake = context.clone();
             let on = lock(&view).settings.tray;
             tray::watch(hwnd, on, move || wake.request_repaint());
             hwnd
@@ -211,7 +233,7 @@ impl App {
         if hold::available() {
             hold::watch(engine.clone());
         }
-        let (e, ctx) = (engine.clone(), cc.egui_ctx.clone());
+        let (e, ctx) = (engine.clone(), context.clone());
         GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
             if ev.state() == HotKeyState::Pressed && LISTENS.load(Relaxed) {
                 e.send(Cmd::Toggle);
@@ -628,7 +650,7 @@ impl App {
     }
 
     /// Sem a barra do Windows, a janela cuida sozinha de mover, esticar e fechar.
-    fn chrome(&self, ui: &mut Ui, all: Rect, pal: Palette) {
+    fn chrome(ui: &mut Ui, all: Rect, pal: Palette) {
         let ctx = ui.ctx().clone();
         let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let bar = ui.interact(Rect::from_min_size(all.min, vec2(all.width(), TOP)), ui.scope_id().with("barra"), Sense::click_and_drag());
@@ -972,7 +994,7 @@ impl eframe::App for App {
 
         let all = ui.max_rect();
         ui.painter().rect_filled(all, 0.0, pal.paper);
-        self.chrome(ui, all, pal);
+        Self::chrome(ui, all, pal);
         let show_sidebar = if self.prefs.open { !self.prefs.collapsed } else { self.sidebar };
         let t = ctx.animate_bool_with_time_and_easing(ui.scope_id().with("lateral"), show_sidebar, MOVE, egui::emath::easing::cubic_out);
         let width = (all.width() * 0.23).clamp(196., 264.);

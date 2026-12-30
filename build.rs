@@ -73,6 +73,12 @@ fn coreml() {
 
 fn main() {
     kirinki();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/permissions.m");
+        cc::Build::new().file("src/permissions.m").flag("-fblocks").compile("permissions");
+        println!("cargo:rustc-link-lib=framework=AVFoundation");
+        println!("cargo:rustc-link-lib=framework=ApplicationServices");
+    }
     println!("cargo:rerun-if-env-changed=DITTO_REPOSITORY");
     println!("cargo:rerun-if-env-changed=DITTO_NIGHTLY");
     println!("cargo:rerun-if-changed=assets/icon.png");

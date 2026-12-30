@@ -52,7 +52,11 @@ Choose a [stable release](https://github.com/korefs/Ditto/releases/latest) or tr
 | Mac with Apple silicon (M1 or newer) | `Ditto-macos-aarch64.zip` | Unzip and move Ditto to Applications. |
 | Intel Mac | `Ditto-macos-x86_64.zip` | Unzip and move Ditto to Applications. |
 
-On macOS, allow microphone access, Input Monitoring for the Option key, and Accessibility for typing. The macOS bundles are ad hoc signed and have not been notarized by Apple. On Linux, use X11 for system-wide dictation. Under native Wayland you can record and import audio, but global shortcuts and typing into other apps are disabled.
+On macOS, Ditto checks three permissions before opening. Allow **Microphone** for recording, **Input Monitoring** for Left Option, and **Accessibility** for typing. Use **Open Settings** beside any missing permission. If Ditto is missing from a list, use **Show in Finder** to locate the running app and add it with **+**. When all three checks pass, choose **Open Ditto**.
+
+The macOS bundles are ad hoc signed and have not been notarized by Apple. After replacing a build, macOS may still show the old permission as enabled. If Ditto reports a missing permission, remove the old entry from that list, add the current app and reopen it.
+
+On Linux, use X11 for system-wide dictation. Under native Wayland you can record and import audio, but global shortcuts and typing into other apps are disabled.
 
 The `.deb` installs Ditto system-wide. To update, download the new package and repeat the install command. For in-app updates, use the `.tar.gz` in a writable folder. On Debian and Ubuntu, install `libxkbcommon-x11-0` and `curl` when using the archive.
 

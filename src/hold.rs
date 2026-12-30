@@ -177,6 +177,8 @@ pub fn watch(engine: Engine) {
     std::thread::spawn(move || {
         let mut hold = Hold::default();
         let mut armed = false;
+        #[cfg(target_os = "macos")]
+        let mut keyboard = win::OptionKeys::default();
         #[cfg(windows)]
         let mut hidden: Option<HiddenAlt> = None;
         #[cfg(windows)]
@@ -196,12 +198,22 @@ pub fn watch(engine: Engine) {
                 None if listening => keys(),
                 None => (false, false),
             };
-            #[cfg(unix)]
+            #[cfg(target_os = "linux")]
             let (alt, other) = if listening { keys() } else { (false, false) };
+            #[cfg(target_os = "macos")]
+            let (alt, other, translate) = if listening || TYPING.load(Relaxed) {
+                mac_keys(&mut keyboard)
+            } else {
+                keyboard = win::OptionKeys::default();
+                (false, false, false)
+            };
             // A key already held when taking over belongs to the previous profile.
             armed = listening && (armed || !alt);
+            #[cfg(not(target_os = "macos"))]
             let other = other || (armed && !alt && hold.tap.is_some() && win::any_key());
-            let combo = armed && alt && other && translation_chord() && (hold.press.translate || {
+            #[cfg(not(target_os = "macos"))]
+            let translate = armed && alt && other && translation_chord();
+            let combo = armed && alt && other && translate && (hold.press.translate || {
                 let v = crate::engine::lock(&engine.view);
                 let s = &v.settings;
                 let pair = crate::translate::pair(&s.lang, &s.translate_to);
@@ -227,8 +239,14 @@ pub fn watch(engine: Engine) {
             if !alt {
                 hidden = None;
             }
-            if TYPING.load(Relaxed) && !SENDING.load(SeqCst) && win::any_key() && !SENDING.load(SeqCst) {
-                TOUCHES.fetch_add(1, Relaxed);
+            if TYPING.load(Relaxed) && !SENDING.load(SeqCst) {
+                #[cfg(target_os = "macos")]
+                let touched = other;
+                #[cfg(not(target_os = "macos"))]
+                let touched = win::any_key();
+                if touched && !SENDING.load(SeqCst) {
+                    TOUCHES.fetch_add(1, Relaxed);
+                }
             }
             #[cfg(unix)]
             std::thread::sleep(Duration::from_millis(10));
@@ -241,13 +259,24 @@ pub fn watch(engine: Engine) {
     });
 }
 
+#[cfg(target_os = "macos")]
+fn mac_keys(keyboard: &mut win::OptionKeys) -> (bool, bool, bool) {
+    #[cfg(feature = "teste")]
+    if !real() {
+        let k = FAKE.load(Relaxed);
+        return (k & 1 != 0, k & 6 != 0, k & 4 != 0);
+    }
+    keyboard.poll()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn translation_chord() -> bool {
     #[cfg(feature = "teste")]
     if !real() { return FAKE.load(Relaxed) & 4 != 0; }
     win::translation_chord()
 }
 
-#[cfg(not(feature = "teste"))]
+#[cfg(all(not(target_os = "macos"), not(feature = "teste")))]
 use crate::win::alt_keys as keys;
 #[cfg(all(windows, not(feature = "teste")))]
 use crate::win::mask_alt as mask;
@@ -264,7 +293,7 @@ pub static FAKE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(
 fn real() -> bool {
     std::env::var_os("DITADO_ALT").is_some()
 }
-#[cfg(feature = "teste")]
+#[cfg(all(feature = "teste", not(target_os = "macos")))]
 fn keys() -> (bool, bool) {
     let k = FAKE.load(std::sync::atomic::Ordering::Relaxed);
     if real() { crate::win::alt_keys() } else { (k & 1 != 0, k & 6 != 0) }
@@ -296,6 +325,30 @@ mod tests {
             }
         }
         out
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_can_start_again_after_typing_and_a_shortcut() {
+        let mut keys = win::OptionKeys::default();
+        let mut hold = Hold::default();
+        let start = Instant::now();
+        let mut tick = |ms, count, option| {
+            let (alt, other, combo) = keys.update(count, 0, option, false);
+            hold.chord(alt, other, combo, true, start + Duration::from_millis(ms))
+        };
+        assert_eq!(tick(0, 30, false), None);
+        assert_eq!(tick(10, 30, true), None);
+        assert_eq!(tick(140, 30, true), Some(Step::Start));
+        assert_eq!(tick(330, 30, true), Some(Step::Sure));
+        assert_eq!(tick(500, 30, false), Some(Step::Stop));
+        // A short Option+Tab, even if Tab is released between two polls.
+        assert_eq!(tick(600, 30, true), None);
+        assert_eq!(tick(640, 31, true), None);
+        assert_eq!(tick(770, 31, true), None);
+        assert_eq!(tick(800, 31, false), None);
+        assert_eq!(tick(900, 31, true), None);
+        assert_eq!(tick(1030, 31, true), Some(Step::Start));
     }
 
     #[test]

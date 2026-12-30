@@ -124,7 +124,13 @@ pub static SENDING: AtomicBool = AtomicBool::new(false);
 pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
     // Never leave a clipboard copy of the transcript.
     let fail = t::TYPE_ACCESS.get();
-    let mut input = Enigo::new(&Settings::default()).map_err(|_| fail)?;
+    // Only the setup screen should ask for access, never a chunk of live text.
+    let settings = Settings {
+        #[cfg(target_os = "macos")]
+        open_prompt_to_get_permissions: false,
+        ..Settings::default()
+    };
+    let mut input = Enigo::new(&settings).map_err(|_| fail)?;
     SENDING.store(true, Ordering::SeqCst);
     let result = (|| {
         for _ in 0..back {
@@ -132,6 +138,9 @@ pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
         }
         if !add.is_empty() {
             input.text(add)?;
+            // Enigo 0.6 posts Unicode as a key-down with virtual key 0, without a key-up.
+            #[cfg(target_os = "macos")]
+            input.raw(0, Direction::Release)?;
         }
         Ok::<_, enigo::InputError>(())
     })();
@@ -139,7 +148,11 @@ pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
     result.map_err(|_| fail)
 }
 
-pub use input::{alt_keys, any_key, front, keys_held, translation_chord};
+pub use input::{front, keys_held};
+#[cfg(target_os = "linux")]
+pub use input::{alt_keys, any_key, translation_chord};
+#[cfg(target_os = "macos")]
+pub(crate) use input::OptionKeys;
 
 #[cfg(target_os = "linux")]
 mod input {
@@ -210,6 +223,7 @@ mod input {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceKeyState(state: i32, code: u16) -> bool;
+        fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
         fn CGEventSourceFlagsState(state: i32) -> u64;
     }
     pub fn front() -> isize {
@@ -219,22 +233,72 @@ mod input {
                 .map_or(0, |app| app.processIdentifier() as isize)
         })
     }
-    fn down(code: u16) -> bool {
-        // SAFETY: These CoreGraphics queries take only scalar arguments.
-        unsafe { CGEventSourceKeyState(0, code) }
+    const HID: i32 = 1;
+    const KEY_DOWN: u32 = 10;
+    const LEFT_OPTION: u16 = 58;
+    const LEFT_COMMAND: u16 = 55;
+    const SHIFT: u64 = 0x0002_0000;
+    const CONTROL: u64 = 0x0004_0000;
+    const OPTION: u64 = 0x0008_0000;
+    const COMMAND: u64 = 0x0010_0000;
+    const FUNCTION: u64 = 0x0080_0000;
+    const LEFT_OPTION_FLAG: u64 = 0x20;
+    const RIGHT_OPTION_FLAG: u64 = 0x40;
+    const LEFT_COMMAND_FLAG: u64 = 0x08;
+    const RIGHT_COMMAND_FLAG: u64 = 0x10;
+
+    // The combined session can retain a synthetic key-down after text insertion.
+    // Count physical key presses instead. Modifiers generate flags-changed events,
+    // so holding Option alone never advances this counter.
+    #[derive(Default)]
+    pub(crate) struct OptionKeys {
+        presses: Option<u32>,
     }
-    pub fn alt_keys() -> (bool, bool) {
-        let alt = down(58); // left Option
-        (alt, alt && any_key())
+
+    impl OptionKeys {
+        pub(crate) fn poll(&mut self) -> (bool, bool, bool) {
+            // SAFETY: CoreGraphics only receives scalar arguments.
+            unsafe {
+                let flags = CGEventSourceFlagsState(HID);
+                self.update(
+                    CGEventSourceCounterForEventType(HID, KEY_DOWN),
+                    flags,
+                    CGEventSourceKeyState(HID, LEFT_OPTION),
+                    CGEventSourceKeyState(HID, LEFT_COMMAND),
+                )
+            }
+        }
+
+        pub(crate) fn update(&mut self, count: u32, flags: u64, option: bool, command: bool) -> (bool, bool, bool) {
+            let pressed = self.presses.replace(count).is_some_and(|previous| previous != count);
+            let left = option || flags & (OPTION | LEFT_OPTION_FLAG) == (OPTION | LEFT_OPTION_FLAG);
+            let translate = command || flags & (COMMAND | LEFT_COMMAND_FLAG) == (COMMAND | LEFT_COMMAND_FLAG);
+            let extra = pressed || flags & (SHIFT | CONTROL | FUNCTION | RIGHT_OPTION_FLAG | RIGHT_COMMAND_FLAG) != 0;
+            let other = extra || translate || flags & COMMAND != 0 || (!left && flags & OPTION != 0);
+            (left, other, left && translate && !extra)
+        }
     }
-    pub fn translation_chord() -> bool {
-        down(55) && !(0..128).any(|k| !matches!(k, 55 | 58) && down(k))
-    }
-    pub fn any_key() -> bool {
-        (0..128).any(|k| k != 58 && down(k))
-    }
+
     pub fn keys_held() -> bool {
-        // SAFETY: combined session state, Shift / Control / Option / Command.
-        unsafe { CGEventSourceFlagsState(0) & 0x001e0000 != 0 }
+        // Wait for all session modifiers to clear before typing in another app.
+        unsafe { CGEventSourceFlagsState(0) & (SHIFT | CONTROL | OPTION | COMMAND) != 0 }
+    }
+
+    #[test]
+    fn only_new_physical_presses_spoil_option() {
+        let mut keys = OptionKeys::default();
+        assert_eq!(keys.update(23, 0, false, false), (false, false, false));
+        let left = OPTION | LEFT_OPTION_FLAG;
+        assert_eq!(keys.update(23, left, false, false), (true, false, false));
+        assert_eq!(keys.update(23, left, true, false), (true, false, false));
+        assert_eq!(keys.update(24, left, true, false), (true, true, false));
+        assert_eq!(keys.update(24, 0, false, false), (false, false, false));
+        assert_eq!(keys.update(24, left, true, false), (true, false, false));
+        assert_eq!(keys.update(24, OPTION | RIGHT_OPTION_FLAG, false, false), (false, true, false));
+        assert_eq!(keys.update(24, left | SHIFT, true, false), (true, true, false));
+        assert_eq!(keys.update(24, left | CONTROL, true, false), (true, true, false));
+        assert_eq!(keys.update(24, left | COMMAND | RIGHT_COMMAND_FLAG, true, false), (true, true, false));
+        assert_eq!(keys.update(24, left | COMMAND | LEFT_COMMAND_FLAG, true, true), (true, true, true));
+        assert_eq!(keys.update(25, left | COMMAND | LEFT_COMMAND_FLAG, true, true), (true, true, false));
     }
 }
