@@ -1,0 +1,12 @@
+<Project>
+  <!-- cmake-rs replaces the MSVC Release flags when selecting the static CRT.
+       Restore optimization only for the generated CTranslate2 and Ruy projects. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' And $(MSBuildProjectDirectory.Contains('ct2rs-sys-'))">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ProcessorNumber>4</ProcessorNumber>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

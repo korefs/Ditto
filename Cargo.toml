@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [features]
+translation-cuda = ["ct2rs-sys/cuda-dynamic-loading", "ct2rs-sys/cuda-small-binary"]
 # DITADO_MIC e DITADO_PC são arquivos que fazem as vezes do microfone e do som do PC, para testar sem gravar ninguém
 teste = []
 
@@ -17,6 +18,8 @@ name = "Ditto"
 path = "src/main.rs"
 
 [dependencies]
+ct2rs-sys = { version = "0.12", default-features = false, features = ["ruy"] }
+sentencepiece-rs = "0.2"
 sys-locale = "0.3"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
