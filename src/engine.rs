@@ -42,6 +42,7 @@ pub enum Phase {
 pub enum Cmd {
     Toggle,
     Cancel,
+    Translate,
     Hold,    // segurou o Alt: começa, se nada estiver gravando
     HandsFree(Arc<()>), // toque duplo: mantém o ditado até o próximo toque
     Release, // soltou: para, se foi o Alt que começou
@@ -51,6 +52,8 @@ pub enum Cmd {
 #[derive(Clone)]
 pub struct Settings {
     pub lang: String,
+    pub translate_to: String,
+    pub translate_gpu: bool,
     pub kirinki: bool,
     pub processor: crate::kirinki::Processor,
     pub mic: Option<String>, // None: o padrão do Windows
@@ -72,7 +75,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: "pt".into(), kirinki: false, processor: Default::default(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: crate::profile::CURRENT.tray_by_default() }
+        Settings { lang: "pt".into(), translate_to: String::new(), translate_gpu: false, kirinki: false, processor: Default::default(), mic: None, hear: [true, false], type_out: true, preview: true, sounds: chime::DEFAULT, volume: chime::VOLUME, during: During::Lower, share: quiet::SHARE, ring: Style::Sway, glow: Look::default(), glass: Glass::default(), fixer: models::KINDS[0].key.into(), fixer_file: None, open_listening: true, tray: crate::profile::CURRENT.tray_by_default() }
     }
 }
 
@@ -85,6 +88,7 @@ impl Settings {
 
 /// A gravação em andamento.
 pub struct Now {
+    pub translation: Option<String>,
     pub since: Instant,
     pub paras: Vec<Para>,
     pub open: Vec<Open>,
@@ -254,11 +258,11 @@ fn recorder(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>,
             cmds.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
         match cmd {
-            Ok(c @ (Cmd::Toggle | Cmd::Hold | Cmd::HandsFree(_))) => {
+            Ok(c @ (Cmd::Toggle | Cmd::Hold | Cmd::Translate | Cmd::HandsFree(_))) => {
                 let target = win::front();
                 let (types, late) = {
                     let s = &lock(view).settings;
-                    (s.type_out, s.preview)
+                    (s.type_out, s.preview || matches!(c, Cmd::Translate))
                 };
                 let types = types && (late || win::can_type(target));
                 let before = typist.take().filter(|t| t.target == target).map(Typist::again);
@@ -368,8 +372,15 @@ const QUIET: t::Label = t::SILENT;
 #[allow(clippy::too_many_arguments)]
 fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, start: Cmd, typist: &mut Option<Typist>, next: &mut Option<Cmd>) -> Result<Option<(Item, Option<String>)>, String> {
     let held = !matches!(start, Cmd::Toggle);
+    let translating = matches!(start, Cmd::Translate);
     let mut hands_free = if let Cmd::HandsFree(session) = start { Some(session) } else { None };
     let (set, kirinki) = { let v = lock(view); (v.settings.clone(), v.kirinki.clone()) };
+    let pair = crate::translate::pair(&set.lang, &set.translate_to);
+    let mut translation = if translating {
+        let Some(k) = pair else { return Ok(None) };
+        Some(k)
+    } else { None };
+    if let Some(k) = translation { crate::translate::prepare(k, set.translate_gpu); }
     std::fs::create_dir_all(&lib.dir).map_err(|e| t::fmt!("Não consegui criar a pasta {}: {e}", "Could not create folder {}: {e}", "No se pudo crear la carpeta {}: {e}", "无法创建文件夹 {}：{e}", lib.dir.display()))?;
     let when = win::now();
     let id = lib.new_id(when);
@@ -424,7 +435,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
             // sem isto a pessoa fala, nada é escrito e ela não sabe por quê
             let mute = !v.settings.type_out && win::can_type(win::front());
             (v.phase, v.note) = (Phase::Listening, mute.then(|| (KEPT.get().to_string(), Instant::now())));
-            v.now = Some(Now { since, paras: Vec::new(), open: Vec::new(), level: [0.0; 2], wave: Vec::new(), hz: 48_000 });
+            v.now = Some(Now { translation: translation.map(|_| format!("{} → {}", set.lang.to_uppercase(), set.translate_to.to_uppercase())), since, paras: Vec::new(), open: Vec::new(), level: [0.0; 2], wave: Vec::new(), hz: 48_000 });
             if !why.is_empty() {
                 v.say(std::mem::take(&mut why));
             }
@@ -442,6 +453,21 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
                     win::trash(&[path]);
                     lock(view).say(t::DISCARDED.get());
                     return Ok(None);
+                }
+                Cmd::Translate if held && stop_at.is_none() && !seen => {
+                    if let Some(t) = typist { t.late = true; }
+                    translation = pair;
+                    if let Some(k) = pair {
+                        crate::translate::prepare(k, set.translate_gpu);
+                    } else {
+                        *typist = None;
+                    }
+                }
+                Cmd::Hold | Cmd::Translate | Cmd::HandsFree(_) if held && stop_at.is_some() &&
+                    (translation.is_some() || matches!(c, Cmd::Translate)) => {
+                    *next = Some(c);
+                    stop_at = Some(Instant::now());
+                    break;
                 }
                 // O segundo toque pode já ter aberto o microfone como um Alt segurado.
                 Cmd::HandsFree(session) if held => {
@@ -612,14 +638,21 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         }
         return Ok(None);
     }
+    let mut busy = || {
+        if next.is_some() { return true; }
+        *next = cmds.try_iter().find(|c| matches!(c, Cmd::Toggle | Cmd::Hold | Cmd::Translate | Cmd::HandsFree(_)));
+        next.is_some()
+    };
     if let Some(t) = take {
-        let busy = || {
-            *next = cmds.try_iter().find(|c| matches!(c, Cmd::Toggle | Cmd::Hold | Cmd::HandsFree(_)));
-            next.is_some()
-        };
-        done = t.finish(done, PATIENCE, busy);
+        done = t.finish(done, PATIENCE, &mut busy);
     }
-    let own = (heard == [true, false]).then(|| done.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "));
+    let mut own = (heard == [true, false]).then(|| done.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "));
+    if let Some(k) = translation && let Some(text) = own.take() && let Some(t) = typist {
+        // Pin the destination before inference. Changing focus must never redirect a translation.
+        t.late = false;
+        own = crate::translate::translate(k, set.translate_gpu, text, busy);
+        if own.is_none() { lock(view).say(t::TRANSLATE_ERROR.get()); }
+    }
     let paras = paragraphs(done, heard == [true; 2]);
     let title = title_of(&paras[0].text);
     let audio = sound.then_some(path);

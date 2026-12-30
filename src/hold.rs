@@ -29,6 +29,7 @@ struct Hold {
 struct Press {
     since: Option<Instant>,
     second: bool,
+    translate: bool,
     spoiled: bool,
     on: bool,
     sure: bool,
@@ -38,6 +39,7 @@ struct Press {
 #[derive(PartialEq, Debug)]
 enum Step {
     Start,
+    Translate,
     HandsFree(Arc<()>),
     Sure,
     Own, // passou da hora de ser atalho: o Alt é só nosso
@@ -46,6 +48,32 @@ enum Step {
 }
 
 impl Hold {
+    fn chord(&mut self, alt: bool, other: bool, combo: bool, double: bool, now: Instant) -> Option<Step> {
+        if self.hands_free.is_none() && alt && combo && !self.press.sure && !self.press.spoiled && !self.press.translate {
+            self.press.translate = true;
+            self.tap = None;
+            self.press.second = false;
+            if self.press.on { return Some(Step::Translate); }
+        }
+        if self.press.translate {
+            if !alt || !combo {
+                let result = if alt && other && !self.press.own {
+                    std::mem::take(&mut self.press).on.then_some(Step::Slip)
+                } else {
+                    self.step(false, other, false, now)
+                };
+                self.press.spoiled = alt;
+                return result;
+            }
+            return match self.step(true, false, false, now) {
+                Some(Step::Start) => Some(Step::Translate),
+                Some(Step::Own) => None,
+                other => other,
+            };
+        }
+        self.step(alt, other, double, now)
+    }
+
     fn step(&mut self, alt: bool, other: bool, double: bool, now: Instant) -> Option<Step> {
         let p = &mut self.press;
         if !double || other || self.tap.is_some_and(|t| now - t > DOUBLE_GAP) {
@@ -173,7 +201,16 @@ pub fn watch(engine: Engine) {
             // A key already held when taking over belongs to the previous profile.
             armed = listening && (armed || !alt);
             let other = other || (armed && !alt && hold.tap.is_some() && win::any_key());
-            match hold.step(armed && alt, other, armed && DOUBLE_TAP.load(Relaxed), Instant::now()) {
+            let combo = armed && alt && other && translation_chord() && (hold.press.translate || {
+                let v = crate::engine::lock(&engine.view);
+                let s = &v.settings;
+                let pair = crate::translate::pair(&s.lang, &s.translate_to);
+                let enabled = s.type_out && s.hear == [true, false];
+                drop(v);
+                enabled && pair.is_some_and(crate::translate::installed)
+            });
+            match hold.chord(armed && alt, other, combo, armed && DOUBLE_TAP.load(Relaxed), Instant::now()) {
+                Some(Step::Translate) => engine.send(Cmd::Translate),
                 Some(Step::Start) => engine.send(Cmd::Hold),
                 Some(Step::HandsFree(session)) => engine.send(Cmd::HandsFree(session)),
                 #[cfg(windows)]
@@ -204,6 +241,12 @@ pub fn watch(engine: Engine) {
     });
 }
 
+fn translation_chord() -> bool {
+    #[cfg(feature = "teste")]
+    if !real() { return FAKE.load(Relaxed) & 4 != 0; }
+    win::translation_chord()
+}
+
 #[cfg(not(feature = "teste"))]
 use crate::win::alt_keys as keys;
 #[cfg(all(windows, not(feature = "teste")))]
@@ -224,7 +267,7 @@ fn real() -> bool {
 #[cfg(feature = "teste")]
 fn keys() -> (bool, bool) {
     let k = FAKE.load(std::sync::atomic::Ordering::Relaxed);
-    if real() { crate::win::alt_keys() } else { (k & 1 != 0, k & 2 != 0) }
+    if real() { crate::win::alt_keys() } else { (k & 1 != 0, k & 6 != 0) }
 }
 #[cfg(feature = "teste")]
 #[cfg(windows)]
@@ -333,6 +376,32 @@ mod tests {
         assert_eq!(step(1600, true), None);
         assert_eq!(step(1720, true), Some(Step::Start));
     }
+    #[test]
+    fn translation_stops_on_either_release_and_never_counts_as_a_tap() {
+        for alt in [true, false] {
+            let mut h = Hold::default();
+            let start = Instant::now();
+            assert_eq!(h.chord(true, true, true, true, start), None);
+            assert_eq!(h.chord(true, true, true, true, start + WAIT), Some(Step::Translate));
+            assert_eq!(h.chord(true, true, true, true, start + SURE), Some(Step::Sure));
+            assert_eq!(h.chord(alt, false, false, true, start + SHORTCUT), Some(Step::Stop));
+            assert_eq!(h.chord(alt, false, false, true, start + SHORTCUT * 2), None);
+            assert!(h.tap.is_none());
+        }
+    }
+
+    #[test]
+    fn late_modifier_upgrades_but_extra_key_cancels() {
+        let mut h = Hold::default();
+        let now = Instant::now();
+        h.chord(true, false, false, true, now);
+        assert_eq!(h.chord(true, false, false, true, now + WAIT), Some(Step::Start));
+        assert_eq!(h.chord(true, true, true, true, now + WAIT * 2), Some(Step::Translate));
+        assert_eq!(h.chord(true, true, false, true, now + WAIT * 2), Some(Step::Slip));
+        assert_eq!(h.chord(false, false, false, true, now + SURE), None);
+        assert!(h.tap.is_none());
+    }
+
     #[test]
     fn ctrl_antes_do_alt() {
         assert_eq!(run(&[(50, true, true), (900, true, false), (1000, false, false)]), []);

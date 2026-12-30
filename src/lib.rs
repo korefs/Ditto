@@ -15,6 +15,7 @@ pub mod profile;
 pub mod quiet;
 pub mod resample;
 pub mod ring;
+pub mod translate;
 pub mod typist;
 pub mod update;
 pub mod wav;

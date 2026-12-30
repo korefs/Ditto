@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 thread_local!(static PLAN: RefCell<Option<Vec<(f64, String)>>> = const { RefCell::new(None) });
 
-/// Põe na janela o que já está na hora. Devolve `gravar`, `abrir` e `alt=1` (1 Alt, 3 Alt com outra tecla, 0 solto) para quem chamou fazer.
+/// Põe na janela o que já está na hora. Devolve `gravar`, `abrir` e `alt=1` (1 Alt, 3 Alt com outra tecla, 5 tradução, 0 solto) para quem chamou fazer.
 pub fn play(raw: &mut egui::RawInput) -> Option<String> {
     let now = raw.time.unwrap_or(0.0) * 1000.0;
     let a = PLAN.with_borrow_mut(|p| {

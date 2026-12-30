@@ -19,6 +19,14 @@ For hands-free dictation, tap **Left Alt** (**Left Option** on Mac) twice quickl
 
 Ditto includes a TinyASR language pack for **English, Portuguese, Spanish, and Italian**. Dictation runs on your CPU without an account, an API key, or an internet connection.
 
+### Dictate in another language
+
+Under **Settings → Dictation → Translation**, choose a target language and download its OPUS-MT model. English pairs directly with Portuguese, Spanish and Italian in both directions. Each download covers one direction (70–88 MB, or 238 MB for English to Brazilian Portuguese). Select **Off** to disable translated dictation.
+
+With microphone input only and typing enabled, hold **Left Alt + Left Windows** (Linux X11 **Left Alt + Left Super**, Mac **Left Option + Left Command**) together. Check the language pair in the preview. Release either key to insert the translation at the original window. Left Alt alone still types in the spoken language.
+
+Translation runs locally after optional correction. The preview and history keep the source transcript. If translation fails or times out, Ditto skips insertion. The standard build uses the CPU. Optional CUDA builds can use an NVIDIA GPU and retry on the CPU.
+
 ### Choose your transcription model
 
 **TinyASR** is built in and selected by default. On compatible processors, open **Settings → Dictation → Transcription model** to download [Kirinki-Global](https://huggingface.co/FeanorLabs/Kirinki-Global) (133 MB). Once installed, Kirinki handles previews, recordings and file imports locally. It can improve accuracy, but previews arrive in chunks and may be slower, especially on x64. Sentence times are estimated within each chunk. The same four dictation languages are available with either model.

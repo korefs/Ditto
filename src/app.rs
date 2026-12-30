@@ -131,6 +131,8 @@ impl App {
         // até a 0.7.0 o texto no alto vinha desligado, e um clique sem querer calava a digitação: uma vez só, os dois voltam ao normal
         let new = get("texto-no-alto-1").is_none();
         let settings = Settings {
+            translate_to: get("traduzir-para").filter(|l| LANGS.iter().any(|x| x.0 == l)).unwrap_or_default(),
+            translate_gpu: cfg!(feature = "translation-cuda") && get("traduzir-gpu").as_deref() == Some("true"),
             processor: ditado::kirinki::Processor::parse(get("processamento-kirinki").as_deref()),
             kirinki: get("reconhecedor").as_deref() == Some(models::KIRINKI.key),
             lang: get("lingua").filter(|l| LANGS.iter().any(|x| x.0 == l)).unwrap_or_else(|| t::current().initial_dictation().into()),
@@ -331,7 +333,7 @@ impl App {
                 });
             }
             Act::Fetch(key) => {
-                if let Some(k) = Kind::find(key).or_else(|| [&models::KIRINKI, &models::COREML].into_iter().find(|k| k.key == key)) {
+                if let Some(k) = Kind::find(key).or_else(|| ditado::translate::find(key)).or_else(|| [&models::KIRINKI, &models::COREML].into_iter().find(|k| k.key == key)) {
                     let ctx = ctx.clone();
                     models::fetch(k, self.view.clone(), move || ctx.request_repaint());
                 }
@@ -339,6 +341,17 @@ impl App {
             Act::StopFetch => {
                 if let Some(f) = lock(&self.view).fetch.take() {
                     f.stop.store(true, Relaxed);
+                }
+            }
+            Act::Forget(key) if key.starts_with("opus-") => {
+                if let Some(k) = ditado::translate::find(key) {
+                    lock(&self.view).settings.translate_to.clear();
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let paths = std::iter::once(k).chain(ditado::translate::extras(k)).filter_map(Kind::path).collect::<Vec<_>>();
+                        win::trash(&paths);
+                        ctx.request_repaint();
+                    });
                 }
             }
             Act::Forget(key) if key == models::COREML.key => {
@@ -837,6 +850,8 @@ impl eframe::App for App {
         self.prefs.updates.save(s);
         s.set_string("ui-language", self.prefs.language.map_or("", t::Language::code).into());
         s.set_string("lingua", v.lang);
+        s.set_string("traduzir-para", v.translate_to);
+        s.set_string("traduzir-gpu", v.translate_gpu.to_string());
         s.set_string("microfone", v.mic.unwrap_or_default());
         s.set_string("digitar", v.type_out.to_string());
         s.set_string("texto-no-alto-1", "true".into());

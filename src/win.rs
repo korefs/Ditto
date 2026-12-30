@@ -285,6 +285,10 @@ pub fn alt_keys() -> (bool, bool) {
     (down(VK_LMENU), down(VK_LMENU) && (1..=0xE6).any(|k| k != VK_MENU && k != VK_LMENU && down(k)))
 }
 
+pub fn translation_chord() -> bool {
+    down(VK_LWIN) && !(1..=0xE6).any(|k| !matches!(k, VK_MENU | VK_LMENU | VK_LWIN) && down(k))
+}
+
 /// Alguma tecla que mexe no texto, ou um botão do mouse, está apertada.
 pub fn any_key() -> bool {
     #[cfg(feature = "teste")]

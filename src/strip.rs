@@ -64,12 +64,14 @@ impl Heard {
     /// Nada se o programa não está ouvindo.
     pub fn from(v: &View) -> Option<Heard> {
         let n = v.now.as_ref()?;
-        let said = v.settings.preview.then(|| {
+        let said = (v.settings.preview || n.translation.is_some()).then(|| {
             let join = |mut a: Vec<&str>| {
                 a.retain(|s| !s.is_empty());
                 a.join(" ")
             };
-            [join(n.paras.iter().map(|p| p.text.as_str()).collect()), join(n.open.iter().flat_map(|o| [o.open.as_str(), o.tail.as_str()]).collect())]
+            let mut fixed = join(n.paras.iter().map(|p| p.text.as_str()).collect());
+            if let Some(pair) = &n.translation { fixed = format!("{pair}  {fixed}"); }
+            [fixed, join(n.open.iter().flat_map(|o| [o.open.as_str(), o.tail.as_str()]).collect())]
         });
         Some(Heard { said, wave: n.wave.clone(), hz: n.hz, finishing: v.phase == Phase::Finishing, note: v.note.as_ref().map(|n| n.0.to_string()), style: v.settings.ring, look: v.settings.glow, glass: v.settings.glass })
     }

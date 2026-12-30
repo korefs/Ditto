@@ -17,6 +17,12 @@ Quem passar o programa para outra pessoa precisa oferecer também o código dele
 | Detector de fala Silero VAD | github.com/snakers4/silero-vad | MIT |
 | Dados de treino do TinyASR | YODAS v3 (ESPnet), huggingface.co/datasets/espnet/yodas3 | CC BY 3.0 |
 
+## Tradução local
+
+O motor usa [CTranslate2](https://github.com/OpenNMT/CTranslate2) e [ct2rs-sys](https://github.com/jkawamoto/ctranslate2-rs) (MIT), com [sentencepiece-rs](https://github.com/Rayato159/sentencepiece-rs) (Apache-2.0).
+
+Os modelos são opcionais. O Ditto baixa os pacotes do [Argos Translate](https://github.com/argosopentech/argospm-index) e, para inglês → português brasileiro, o [OPUS-MT TC Big da Universidade de Helsinque](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-pt) na [conversão para CTranslate2](https://huggingface.co/crash-sv/scribe-translate-ct2). Crédito ao projeto [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT), Jörg Tiedemann e Santhosh Thottingal (2020), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). O Ditto usa os pesos como distribuídos pelos respectivos conversores.
+
 ## Modelos de correção
 
 Não vêm dentro do programa: quem quiser baixa pelas configurações, direto do Hugging Face.

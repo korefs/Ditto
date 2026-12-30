@@ -1,5 +1,10 @@
 // Português (Brasil), English, Español, 简体中文
 labels! {
+    TRANSLATION = "Tradução", "Translation", "Traducción", "翻译";
+    TRANSLATE_TO = "Traduzir para", "Translate to", "Traducir a", "翻译为";
+    TRANSLATE_HOLD = "Segure para traduzir", "Hold to translate", "Mantén para traducir", "按住翻译";
+    TRANSLATE_ERROR = "Falha na tradução. Original salvo no histórico.", "Translation failed. Original saved in history.", "Error al traducir. Original guardado en el historial.", "翻译失败。原文已保存到历史记录。";
+    TRANSLATE_GPU = "Usar GPU se disponível", "Use GPU if available", "Usar GPU si está disponible", "可用时使用 GPU";
     PROCESSING = "Processamento", "Processing", "Procesamiento", "处理方式";
     PROCESS_AUTO = "Automático (recomendado)", "Automatic (recommended)", "Automático (recomendado)", "自动（推荐）";
     PROCESS_TEST = "Testando o desempenho local…", "Testing local performance…", "Probando el rendimiento local…", "正在测试本机速度…";

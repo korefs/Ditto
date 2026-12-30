@@ -58,6 +58,12 @@ cargo build --locked --release --bin Ditto
 
 The executable is `target/release/Ditto`.
 
+### Optional translation acceleration
+
+The default build runs OPUS-MT on the CPU. For an NVIDIA build, install the CUDA Toolkit with nvcc, set `CUDA_TOOLKIT_ROOT_DIR` to its directory and add `--features translation-cuda` to the build command on Windows or Linux. Keep the matching cuBLAS libraries on the runtime search path. Enable GPU in **Settings → Dictation → Translation**. A GPU may add latency for short messages.
+
+To exercise the six language directions locally, point `DITTO_OPUS_TEST` at the folder containing the downloaded OPUS-MT files. Run `cargo test --locked --lib translate::tests::local_models -- --ignored --nocapture` (replace `cargo` with `bash tools/build.sh` on Windows). No downloads happen during this test.
+
 ## Check the behavior you changed
 
 Local Cargo builds, including `--release`, run as **Ditto Dev** and cannot replace themselves through GitHub. Run `bash tools/build.sh run --locked --bin Ditto` in Git Bash on Windows or `cargo run --locked --bin Ditto` on Linux and macOS. The Dev version in Settings includes the Git revision when available. Leave `DITTO_REPOSITORY` and `DITTO_NIGHTLY` unset for development.

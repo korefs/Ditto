@@ -139,7 +139,7 @@ pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
     result.map_err(|_| fail)
 }
 
-pub use input::{alt_keys, any_key, front, keys_held};
+pub use input::{alt_keys, any_key, front, keys_held, translation_chord};
 
 #[cfg(target_os = "linux")]
 mod input {
@@ -148,6 +148,7 @@ mod input {
     struct X11 {
         connection: RustConnection,
         alt: usize,
+        meta: Option<usize>,
     }
     fn display() -> Option<&'static X11> {
         static CONNECTION: OnceLock<Option<X11>> = OnceLock::new();
@@ -166,7 +167,9 @@ mod input {
                         .keysyms
                         .chunks(map.keysyms_per_keycode as usize)
                         .position(|keys| keys[0] == 0xffe9)?; // XK_Alt_L
-                Some(X11 { connection, alt })
+                let meta = map.keysyms.chunks(map.keysyms_per_keycode as usize)
+                    .position(|keys| keys[0] == 0xffeb).map(|i| start as usize + i); // XK_Super_L
+                Some(X11 { connection, alt, meta })
             })
             .as_ref()
     }
@@ -184,6 +187,14 @@ mod input {
         let alt = bits[x.alt / 8] & mask != 0;
         bits[x.alt / 8] &= !mask;
         (alt, bits.iter().any(|&b| b != 0))
+    }
+    pub fn translation_chord() -> bool {
+        let Some(x) = display() else { return false };
+        let Some(meta) = x.meta else { return false };
+        let Some(mut bits) = x.connection.query_keymap().ok().and_then(|c| c.reply().ok()).map(|r| r.keys) else { return false };
+        if bits[meta / 8] & (1 << (meta % 8)) == 0 { return false }
+        for k in [meta, x.alt] { bits[k / 8] &= !(1 << (k % 8)); }
+        bits.iter().all(|&b| b == 0)
     }
     pub fn any_key() -> bool {
         alt_keys().1
@@ -215,6 +226,9 @@ mod input {
     pub fn alt_keys() -> (bool, bool) {
         let alt = down(58); // left Option
         (alt, alt && any_key())
+    }
+    pub fn translation_chord() -> bool {
+        down(55) && !(0..128).any(|k| !matches!(k, 55 | 58) && down(k))
     }
     pub fn any_key() -> bool {
         (0..128).any(|k| k != 58 && down(k))

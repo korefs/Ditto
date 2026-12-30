@@ -17,10 +17,10 @@ pub struct Kind {
     pub key: &'static str,
     pub name: &'static str,
     pub about: t::Label,
-    url: &'static str, // presa a uma versão: o dono trocar o arquivo não muda o que se baixa
+    pub(crate) url: &'static str, // presa a uma versão: o dono trocar o arquivo não muda o que se baixa
     pub bytes: u64,
     pub(crate) sha: &'static str,
-    recipe: Option<&'static [u8]>, // o que falta para o motor conseguir abrir
+    pub(crate) recipe: Option<&'static [u8]>, // o que falta para o motor conseguir abrir
 }
 
 pub static KIRINKI: Kind = Kind {
@@ -89,7 +89,11 @@ fn dir() -> PathBuf {
 
 impl Kind {
     pub fn filename(&self) -> String {
-        let ext = if self.key == KIRINKI.key { "kbin" } else if self.key == COREML.key { "zip" } else { "gguf" };
+        let ext = if self.key.starts_with("opus-") {
+            match self.key {
+                "opus-en-pt" => "bin", "opus-config" | "opus-vocab" => "json", "opus-spm" => "spm", _ => "zip",
+            }
+        } else if self.key == KIRINKI.key { "kbin" } else if self.key == COREML.key { "zip" } else { "gguf" };
         format!("{}.{ext}", self.key)
     }
 
@@ -167,6 +171,11 @@ pub fn fetch(kind: &'static Kind, view: Shared, wake: impl Fn() + Send + Sync + 
                     return;
                 }
                 v.fetch = None;
+                if crate::translate::find(kind.key).is_some() {
+                    drop(v);
+                    wake();
+                    return;
+                }
                 if kind.key == KIRINKI.key || kind.key == COREML.key {
                     let activate = kind.key == KIRINKI.key || v.settings.kirinki;
                     drop(v);
@@ -198,6 +207,11 @@ fn get(kind: &Kind, dir: &Path, stop: &AtomicBool, tell: &(dyn Fn(Stage) + Sync)
     let lease = OpenOptions::new().write(true).create(true).truncate(false)
         .open(dir.join(format!("{}.lock", kind.key))).map_err(|e| e.to_string())?;
     lease.try_lock().map_err(|_| t::MODEL_BUSY.get().to_owned())?;
+    for part in crate::translate::extras(kind) {
+        if stop.load(Relaxed) { return Err(String::new()); }
+        get(part, dir, stop, &|_| {})?;
+        if stop.load(Relaxed) { return Err(String::new()); }
+    }
     let part = dir.join(format!("{}.downloading", kind.key));
     let ready = dir.join(kind.filename());
     if ready.is_file() { return Ok(()); }
@@ -366,6 +380,18 @@ mod tests {
         drop(lock);
         fs::write(dir.path().join(format!("{}.gguf", kind.key)), b"installed").unwrap();
         assert!(get(kind, dir.path(), &stop, &|_| panic!()).is_ok());
+    }
+
+    #[test]
+    fn cancelled_translation_does_not_start_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let k = crate::translate::pair("en", "pt").unwrap();
+        let stop = AtomicBool::new(true);
+        assert!(get(k, dir.path(), &stop, &|_| panic!()).is_err());
+        assert!(!dir.path().join(k.filename()).exists());
+        for extra in crate::translate::extras(k) {
+            assert!(!dir.path().join(format!("{}.lock", extra.key)).exists());
+        }
     }
 
     #[test]

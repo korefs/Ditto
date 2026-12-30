@@ -212,11 +212,59 @@ fn dictation(p: &mut Prefs, mics: &mut Vec<(String, String)>, ui: &mut Ui, v: &m
     if button(ui, end_of(r, 166., 36.), t::PICK_MODEL.get(), Some(Icon::Spell), false, true).clicked() {
         p.choose(Tab::Correction);
     }
+    if hold::available() { translation(v, ui, pal, acts); }
+}
+
+const TRANSLATE_KEYS: &str = if cfg!(windows) { "Alt + Win" } else if cfg!(target_os = "macos") { "Option + Command" } else { "Alt + Super" };
+
+fn translation(v: &mut View, ui: &mut Ui, pal: Palette, acts: &mut Vec<Act>) {
+    use ditado::{engine::LANGS, translate};
+    section(ui, t::TRANSLATION.get(), pal);
+    let from = &v.settings.lang;
+    let to = &mut v.settings.translate_to;
+    let hint = format!("{} · {TRANSLATE_KEYS}", t::TRANSLATE_HOLD.get());
+    let name = LANGS.iter().find(|(code, _)| *code == to && translate::pair(from, code).is_some())
+        .map_or(t::OFF.get(), |(_, name)| name.get());
+    let r = setting(ui, t::TRANSLATE_TO.get(), &hint, 160., false, pal);
+    let menu = dropdown(ui, end_of(r, 150., 34.), t::TRANSLATE_TO.get(), name, v.now.is_none());
+    Popup::menu(&menu).show(|ui| {
+        if choice(ui, translate::pair(from, to).is_none(), t::OFF.get()) { to.clear(); }
+        for (code, lang) in LANGS {
+            if translate::pair(from, code).is_some() && choice(ui, to == code, lang.get()) {
+                *to = code.into();
+            }
+        }
+    });
+    let Some(k) = translate::pair(from, to) else { return };
+    let stage = v.fetch.as_ref().filter(|f| f.key == k.key).map(|f| &f.stage);
+    let installed = translate::installed(k);
+    let busy = v.fetch.as_ref().is_some_and(|f| !matches!(f.stage, Stage::Failed(_)));
+    let size = (k.bytes + translate::extras(k).iter().map(|x| x.bytes).sum::<u64>()).div_ceil(1_000_000);
+    let pair = format!("{} → {} · {size} MB", from.to_uppercase(), to.to_uppercase());
+    let (hint, caption, act) = match stage {
+        Some(Stage::Getting(p)) => (format!("{pair} · {:.0}%", p * 100.), t::CANCEL.get(), Act::StopFetch),
+        Some(Stage::Checking) => (t::VERIFYING.get().into(), t::CANCEL.get(), Act::StopFetch),
+        Some(Stage::Failed(e)) => (e.clone(), t::DOWNLOAD.get(), Act::Fetch(k.key)),
+        None if installed => (pair, t::DELETE.get(), Act::Forget(k.key)),
+        None => (pair, t::DOWNLOAD.get(), Act::Fetch(k.key)),
+    };
+    let title = if translate::extras(k).is_empty() { k.name } else { "OPUS-MT Big" };
+    let r = setting(ui, title, &hint, 154., true, pal);
+    let shared = installed && ditado::profile::CURRENT == ditado::profile::Profile::Dev;
+    let can = !shared && (!busy || matches!(stage, Some(Stage::Getting(_))));
+    if small_button(ui, r, if shared { t::SHARED_MODEL.get() } else { caption }, title, can, pal) {
+        acts.push(act);
+    }
+    #[cfg(feature = "translation-cuda")]
+    if switch(ui, t::TRANSLATE_GPU.get(), "NVIDIA CUDA", v.settings.translate_gpu, true, pal) {
+        v.settings.translate_gpu = !v.settings.translate_gpu;
+    }
 }
 
 fn keys(ui: &mut Ui, hotkey: Option<&str>, pal: Palette) {
     for (i, (what, key)) in [
         (t::HOLD_KEY.get(), if hold::available() { t::DICTATION_KEY } else { t::UNAVAILABLE.get() }),
+        (t::TRANSLATE_HOLD.get(), if hold::available() { TRANSLATE_KEYS } else { t::UNAVAILABLE.get() }),
         (t::TOGGLE_RECORDING.get(), hotkey.unwrap_or(t::UNAVAILABLE.get())),
         (t::IMPORT.get(), "Ctrl+O"),
         (t::SEARCH.get(), "Ctrl+F"),
