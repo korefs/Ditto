@@ -39,14 +39,23 @@ fn kirinki() {
         coreml();
     }
     cpp.compile("kirinki");
+    if env::var("TARGET").as_deref() == Ok("x86_64-apple-darwin") {
+        // Rust links with -nodefaultlibs. Kirinki's __builtin_cpu_supports
+        // needs the x86 CPU detection helpers from Apple's compiler-rt.
+        let runtime = xcrun(&["clang", "-arch", "x86_64", "-print-file-name=libclang_rt.osx.a"]);
+        assert!(runtime.is_file(), "Clang runtime not found: {}", runtime.display());
+        println!("cargo:rustc-link-search=native={}", runtime.parent().unwrap().display());
+        println!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");
+    }
+}
+
+fn xcrun(args: &[&str]) -> PathBuf {
+    let out = Command::new("xcrun").args(args).output().expect("xcrun");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
 fn coreml() {
-    let xcrun = |args: &[&str]| {
-        let out = Command::new("xcrun").args(args).output().expect("xcrun");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
-    };
     let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
     let swift = xcrun(&["--find", "swiftc"]);
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
