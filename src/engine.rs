@@ -43,6 +43,7 @@ pub enum Cmd {
     Toggle,
     Cancel,
     Hold,    // segurou o Alt: começa, se nada estiver gravando
+    HandsFree(Arc<()>), // toque duplo: mantém o ditado até o próximo toque
     Release, // soltou: para, se foi o Alt que começou
     Slip,    // era um atalho ou um toque no Alt: desfaz sem deixar rastro
 }
@@ -253,7 +254,7 @@ fn recorder(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>,
             cmds.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
         match cmd {
-            Ok(c @ (Cmd::Toggle | Cmd::Hold)) => {
+            Ok(c @ (Cmd::Toggle | Cmd::Hold | Cmd::HandsFree(_))) => {
                 let target = win::front();
                 let (types, late) = {
                     let s = &lock(view).settings;
@@ -266,7 +267,7 @@ fn recorder(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>,
                     t.late = late;
                 }
                 TYPING.store(types, Relaxed);
-                one(models, view, lib, cmds, wake, matches!(c, Cmd::Hold), &mut typist, &mut next);
+                one(models, view, lib, cmds, wake, c, &mut typist, &mut next);
             }
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -289,8 +290,8 @@ fn recorder(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>,
 
 /// Uma gravação, do começo até estar salva.
 #[allow(clippy::too_many_arguments)]
-fn one(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, held: bool, typist: &mut Option<Typist>, next: &mut Option<Cmd>) {
-    let r = record(models, view, lib, cmds, wake, held, typist, next);
+fn one(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, start: Cmd, typist: &mut Option<Typist>, next: &mut Option<Cmd>) {
+    let r = record(models, view, lib, cmds, wake, start, typist, next);
     let mut v = lock(view);
     (v.now, v.phase) = (None, Phase::Idle);
     match r {
@@ -365,7 +366,9 @@ const QUIET: t::Label = t::SILENT;
 /// Uma gravação, do início ao fim: o que foi salvo e, se só o microfone foi ouvido, o texto para digitar.
 /// `None`: descartada, ou ninguém falou. `next`: o que a pessoa pediu enquanto a correção terminava.
 #[allow(clippy::too_many_arguments)]
-fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, held: bool, typist: &mut Option<Typist>, next: &mut Option<Cmd>) -> Result<Option<(Item, Option<String>)>, String> {
+fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, wake: &Wake, start: Cmd, typist: &mut Option<Typist>, next: &mut Option<Cmd>) -> Result<Option<(Item, Option<String>)>, String> {
+    let held = !matches!(start, Cmd::Toggle);
+    let mut hands_free = if let Cmd::HandsFree(session) = start { Some(session) } else { None };
     let (set, kirinki) = { let v = lock(view); (v.settings.clone(), v.kirinki.clone()) };
     std::fs::create_dir_all(&lib.dir).map_err(|e| t::fmt!("Não consegui criar a pasta {}: {e}", "Could not create folder {}: {e}", "No se pudo crear la carpeta {}: {e}", "无法创建文件夹 {}：{e}", lib.dir.display()))?;
     let when = win::now();
@@ -415,7 +418,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
     let mut others: Option<quiet::Hold> = None;
     loop {
         // com o Alt, a janela só fica sabendo quando é ditado mesmo, e não um Alt+Tab
-        if !seen && (!held || since.elapsed() >= SURE) {
+        if !seen && (!held || hands_free.is_some() || since.elapsed() >= SURE) {
             seen = true;
             let mut v = lock(view);
             // sem isto a pessoa fala, nada é escrito e ela não sabe por quê
@@ -440,6 +443,11 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
                     lock(view).say(t::DISCARDED.get());
                     return Ok(None);
                 }
+                // O segundo toque pode já ter aberto o microfone como um Alt segurado.
+                Cmd::HandsFree(session) if held => {
+                    hands_free = Some(session);
+                    stop_at = None;
+                }
                 // soltou e apertou de novo antes de parar: é a mesma fala
                 Cmd::Hold if held && stop_at.is_some() => (stop_at, back) = (None, true),
                 Cmd::Slip if back => stop_at = stop_at.or(Some(Instant::now())), // era só um atalho depois da fala
@@ -449,7 +457,10 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
                     return Ok(None);
                 }
                 // mais um instante de som, para não cortar a última palavra
-                Cmd::Toggle | Cmd::Release if held || matches!(c, Cmd::Toggle) => stop_at = stop_at.or(Some(Instant::now() + Duration::from_millis(250))),
+                Cmd::Toggle | Cmd::Release if held || matches!(c, Cmd::Toggle) => {
+                    hands_free = None;
+                    stop_at = stop_at.or(Some(Instant::now() + Duration::from_millis(250)));
+                }
                 _ => {}
             }
         }
@@ -587,6 +598,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
         }
     }
 
+    drop(hands_free);
     let secs = src.iter().flatten().map(Source::at).max().unwrap_or(samples(since.elapsed())) as f64 / RATE as f64;
     for s in src.into_iter().flatten() {
         done.extend(s.live.finish());
@@ -602,7 +614,7 @@ fn record(models: &Models, view: &Shared, lib: &Library, cmds: &Receiver<Cmd>, w
     }
     if let Some(t) = take {
         let busy = || {
-            *next = cmds.try_iter().find(|c| matches!(c, Cmd::Toggle | Cmd::Hold));
+            *next = cmds.try_iter().find(|c| matches!(c, Cmd::Toggle | Cmd::Hold | Cmd::HandsFree(_)));
             next.is_some()
         };
         done = t.finish(done, PATIENCE, busy);

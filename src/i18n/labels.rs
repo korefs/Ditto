@@ -224,6 +224,8 @@ labels! {
     CORRECT_END = "Correção ao terminar", "Correct after dictation", "Corregir al terminar", "听写结束后纠错";
     PICK_MODEL = "Escolher modelo", "Choose model", "Elegir modelo", "选择模型";
     HOLD_KEY = "Ditar enquanto segura a tecla", "Hold to dictate", "Mantener para dictar", "按住按键听写";
+    HANDS_FREE = "Ditar sem segurar a tecla", "Hands-free dictation", "Dictar sin mantener pulsada la tecla", "无需按住按键听写";
+    DOUBLE_TAP_HINT = "Toque duas vezes no {key} esquerdo para iniciar e uma para parar.", "Tap left {key} twice to start and once more to stop.", "Pulsa {key} izquierdo dos veces para empezar y una para parar.", "连按两次 {key} 键开始，按一次停止。";
     TOGGLE_RECORDING = "Iniciar ou parar a gravação", "Start or stop recording", "Iniciar o detener la grabación", "开始或停止录音";
     UNAVAILABLE = "Indisponível", "Unavailable", "No disponible", "不可用";
     TOGGLE_SIDEBAR = "Mostrar ou ocultar a lateral", "Show or hide sidebar", "Mostrar u ocultar la barra lateral", "显示或隐藏侧边栏";

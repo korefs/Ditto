@@ -205,6 +205,7 @@ impl App {
             tray::watch(hwnd, on, move || wake.request_repaint());
             hwnd
         };
+        hold::DOUBLE_TAP.store(get("toque-duplo").is_none_or(|v| v == "true"), Relaxed);
         if hold::available() {
             hold::watch(engine.clone());
         }
@@ -871,6 +872,7 @@ impl eframe::App for App {
             s.set_string("bandeja-dev-1", "true".into());
         }
         s.set_string("abrir-ouvindo", v.open_listening.to_string());
+        s.set_string("toque-duplo", hold::DOUBLE_TAP.load(Relaxed).to_string());
     }
 
     /// Fechando no meio de um ditado, o volume dos outros programas não pode ficar baixo.

@@ -1,10 +1,11 @@
-//! Segurar o Alt da esquerda para falar. Alt+Tab, Alt+F4 e um toque rápido no Alt continuam como sempre;
+//! Segurar o Alt da esquerda ou tocar duas vezes para falar. Alt+Tab, Alt+F4 e um toque isolado continuam como sempre;
 //! o AltGr (o da direita) fica de fora, porque digita símbolos.
 use crate::engine::{Cmd, Engine};
 use crate::win::{self, SENDING};
 #[cfg(windows)]
 use crate::win::HiddenAlt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Relaxed, SeqCst}};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// Espera antes de abrir o microfone: num Alt+Tab o Tab quase sempre chega antes.
@@ -13,10 +14,21 @@ const WAIT: Duration = Duration::from_millis(120);
 pub const SURE: Duration = Duration::from_millis(300);
 /// Outra tecla até aqui diz que era um atalho. Depois, a pessoa já está falando e a fala não se perde.
 const SHORTCUT: Duration = Duration::from_secs(1);
+/// Da soltura do primeiro toque ao início do segundo.
+const DOUBLE_GAP: Duration = Duration::from_millis(350);
 
 #[derive(Default)]
 struct Hold {
+    press: Press,
+    tap: Option<Instant>,
+    // O motor solta a referência ao cancelar, falhar ou parar por outro caminho.
+    hands_free: Option<Weak<()>>,
+}
+
+#[derive(Default)]
+struct Press {
     since: Option<Instant>,
+    second: bool,
     spoiled: bool,
     on: bool,
     sure: bool,
@@ -26,6 +38,7 @@ struct Hold {
 #[derive(PartialEq, Debug)]
 enum Step {
     Start,
+    HandsFree(Arc<()>),
     Sure,
     Own, // passou da hora de ser atalho: o Alt é só nosso
     Stop,
@@ -33,11 +46,60 @@ enum Step {
 }
 
 impl Hold {
-    fn step(&mut self, alt: bool, other: bool, now: Instant) -> Option<Step> {
+    fn step(&mut self, alt: bool, other: bool, double: bool, now: Instant) -> Option<Step> {
+        let p = &mut self.press;
+        if !double || other || self.tap.is_some_and(|t| now - t > DOUBLE_GAP) {
+            self.tap = None;
+            p.second = false;
+        }
+        if let Some(session) = &self.hands_free {
+            if session.strong_count() == 0 {
+                self.hands_free = None;
+                // Se o motor parou no meio do terceiro toque, não inicie outro ditado com ele.
+                p.spoiled |= p.since.is_some();
+            } else {
+                return self.stop_gesture(alt, other, double, now);
+            }
+        }
         if !alt {
-            let was = std::mem::take(self);
+            let was = std::mem::take(p);
+            if double && !other && !was.spoiled && was.since.is_some_and(|t| now - t < SURE) {
+                if was.second {
+                    let session = Arc::new(());
+                    self.hands_free = Some(Arc::downgrade(&session));
+                    return Some(Step::HandsFree(session));
+                }
+                self.tap = Some(now);
+            }
             return was.on.then_some(if was.sure { Step::Stop } else { Step::Slip });
         }
+        if p.since.is_none() {
+            p.second = self.tap.take().is_some();
+        }
+        p.held(other, now)
+    }
+
+    fn stop_gesture(&mut self, alt: bool, other: bool, double: bool, now: Instant) -> Option<Step> {
+        let p = &mut self.press;
+        if alt && double {
+            let down = p.since.is_none();
+            p.since.get_or_insert(now);
+            p.spoiled |= other;
+            // No Windows, soltar o terceiro Alt não deve abrir o menu da janela.
+            return (down && !other).then_some(Step::Sure);
+        }
+        let was = std::mem::take(p);
+        if !double || (was.since.is_some() && !was.spoiled && !other) {
+            self.hands_free = None;
+            p.spoiled = alt;
+            return Some(Step::Stop);
+        }
+        None
+    }
+}
+
+impl Press {
+    fn held(&mut self, other: bool, now: Instant) -> Option<Step> {
         let held = now - *self.since.get_or_insert(now);
         if other && (!self.on || held < SHORTCUT) {
             self.spoiled = true;
@@ -63,7 +125,7 @@ impl Hold {
 }
 
 static TOUCHES: AtomicU32 = AtomicU32::new(0);
-/// Só durante um ditado que digita: fora dele não se olha tecla nenhuma além do Alt.
+/// Só durante um ditado que digita se contam as intervenções no texto.
 pub static TYPING: AtomicBool = AtomicBool::new(false);
 
 /// Muda quando a pessoa clica ou digita, porque aí o cursor pode ter saído do fim do texto ditado.
@@ -73,6 +135,7 @@ pub fn touches() -> u32 {
 
 /// Falso em pausa: o Alt e o atalho de teclado não fazem nada, só os botões da janela.
 pub static LISTENS: AtomicBool = AtomicBool::new(false);
+pub static DOUBLE_TAP: AtomicBool = AtomicBool::new(true);
 
 /// A native Wayland window cannot target other applications via X11.
 pub fn available() -> bool {
@@ -109,8 +172,10 @@ pub fn watch(engine: Engine) {
             let (alt, other) = if listening { keys() } else { (false, false) };
             // A key already held when taking over belongs to the previous profile.
             armed = listening && (armed || !alt);
-            match hold.step(armed && alt, other, Instant::now()) {
+            let other = other || (armed && !alt && hold.tap.is_some() && win::any_key());
+            match hold.step(armed && alt, other, armed && DOUBLE_TAP.load(Relaxed), Instant::now()) {
                 Some(Step::Start) => engine.send(Cmd::Hold),
+                Some(Step::HandsFree(session)) => engine.send(Cmd::HandsFree(session)),
                 #[cfg(windows)]
                 Some(Step::Sure) => mask(),
                 #[cfg(windows)]
@@ -183,7 +248,7 @@ mod tests {
         let (mut h, t0, mut out, mut t) = (Hold::default(), Instant::now(), Vec::new(), 0);
         for &(to, alt, other) in plan {
             while t < to {
-                out.extend(h.step(alt, other, t0 + Duration::from_millis(t)).map(|s| (t, s)));
+                out.extend(h.step(alt, other, true, t0 + Duration::from_millis(t)).map(|s| (t, s)));
                 t += 10;
             }
         }
@@ -206,6 +271,67 @@ mod tests {
     fn toque_no_alt() {
         assert_eq!(run(&[(90, true, false), (400, false, false)]), []);
         assert_eq!(run(&[(200, true, false), (400, false, false)]), [(120, Step::Start), (200, Step::Slip)]);
+    }
+    #[test]
+    fn toque_duplo_dita_ate_o_proximo_toque_isolado() {
+        let steps = run(&[
+            (80, true, false), (180, false, false), (250, true, false), (2000, false, false),
+            (2040, true, false), (2100, true, true), (2500, false, false), // Alt+Tab
+            (2600, true, false), (3000, false, false),
+        ]);
+        assert_eq!(steps, [(250, Step::HandsFree(Arc::new(()))), (2000, Step::Sure), (2500, Step::Sure), (2600, Step::Stop)]);
+    }
+    #[test]
+    fn toque_duplo_aproveita_o_microfone_aberto_no_segundo_toque() {
+        assert_eq!(
+            run(&[(160, true, false), (510, false, false), (710, true, false), (800, false, false)]),
+            [(120, Step::Start), (160, Step::Slip), (630, Step::Start), (710, Step::HandsFree(Arc::new(())))]
+        );
+    }
+    #[test]
+    fn intervalo_ou_outra_tecla_desfaz_o_toque_duplo() {
+        assert_eq!(run(&[(80, true, false), (440, false, false), (510, true, false), (600, false, false)]), []);
+        assert_eq!(run(&[(80, true, false), (150, false, true), (220, true, false), (300, false, false)]), []);
+        assert_eq!(run(&[(80, true, false), (150, false, false), (220, true, true), (300, false, false)]), []);
+    }
+    #[test]
+    fn segurar_na_segunda_vez_continua_parando_ao_soltar() {
+        assert_eq!(
+            run(&[(80, true, false), (150, false, false), (700, true, false), (800, false, false)]),
+            [(270, Step::Start), (450, Step::Sure), (700, Step::Stop)]
+        );
+    }
+    #[test]
+    fn desativar_para_o_ditado_livre_e_esquece_os_toques() {
+        let mut h = Hold::default();
+        let start = Instant::now();
+        let mut step = |ms, alt, enabled| h.step(alt, false, enabled, start + Duration::from_millis(ms));
+        for (ms, alt) in [(0, true), (70, false), (120, true), (190, false)] {
+            assert_eq!(step(ms, alt, false), None);
+        }
+        assert_eq!(step(240, true, true), None);
+        assert_eq!(step(300, false, true), None);
+        assert_eq!(step(400, true, true), None);
+        let session = step(470, false, true);
+        assert!(matches!(session, Some(Step::HandsFree(_))));
+        assert_eq!(step(500, false, false), Some(Step::Stop));
+        assert_eq!(step(510, false, false), None);
+    }
+    #[test]
+    fn parar_pela_janela_no_terceiro_toque_nao_reabre_o_microfone() {
+        let mut h = Hold::default();
+        let start = Instant::now();
+        let mut step = |ms, alt| h.step(alt, false, true, start + Duration::from_millis(ms));
+        step(0, true);
+        step(70, false);
+        step(150, true);
+        let session = step(220, false);
+        assert_eq!(step(1200, true), Some(Step::Sure));
+        drop(session);
+        assert_eq!(step(1400, true), None);
+        assert_eq!(step(1500, false), None);
+        assert_eq!(step(1600, true), None);
+        assert_eq!(step(1720, true), Some(Step::Start));
     }
     #[test]
     fn ctrl_antes_do_alt() {

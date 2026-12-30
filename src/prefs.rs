@@ -237,6 +237,12 @@ fn keys(ui: &mut Ui, hotkey: Option<&str>, pal: Palette) {
         }
         label(ui, r, what, 14., MEDIUM, pal.ink);
         shortcut(ui, r, key, pal);
+        if i == 0 && hold::available() {
+            let on = hold::DOUBLE_TAP.load(Relaxed);
+            if switch(ui, t::HANDS_FREE.get(), &t::DOUBLE_TAP_HINT.with_key(), on, true, pal) {
+                hold::DOUBLE_TAP.store(!on, Relaxed);
+            }
+        }
     }
 }
 

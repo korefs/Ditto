@@ -15,6 +15,8 @@
 
 Click into a message, a document, or a code editor. Hold **Left Alt** (**Left Option** on Mac) and speak. [TinyASR](vendor/tinyasr/README.md) shows your words at the top of the screen. Release the key and Ditto inserts the finished text at your cursor.
 
+For hands-free dictation, tap **Left Alt** (**Left Option** on Mac) twice quickly, then tap it once more to stop. This shortcut is on by default. You can turn it off in **Settings → Shortcuts → Hands-free dictation**.
+
 Ditto includes a TinyASR language pack for **English, Portuguese, Spanish, and Italian**. Dictation runs on your CPU without an account, an API key, or an internet connection.
 
 ### Choose your transcription model
