@@ -75,6 +75,12 @@ impl Typist {
 
     fn touched(&mut self, touch: u32) {
         if self.touch != touch && !self.sent.is_empty() {
+            // Um bloco pode terminar no meio da palavra ou antes do espaço final.
+            // Enquanto só falta acrescentar texto, mantenha a posição exata. O toque
+            // continua pendente antes de qualquer correção que apagaria texto.
+            if self.current().strip_prefix(&self.sent).is_some_and(|rest| !rest.is_empty()) {
+                return;
+            }
             self.skip += self.sent.split_whitespace().count();
             self.lead = !self.sent.ends_with(' ');
             self.sent.clear();
@@ -157,6 +163,49 @@ mod tests {
         t.finish("Bom dia, pessoal! Hoje é terça.");
         assert_eq!(run(&mut t, &mut s), 0);
         assert_eq!(s, "Bom dia, pessoal! Hoje é terça. ");
+    }
+
+    #[test]
+    fn touch_between_chunks_does_not_drop_the_rest_of_a_word() {
+        let mut t = Typist::new(1);
+        t.finish("We plan to get tea!");
+        let (back, mut screen) = t.next().unwrap();
+        assert_eq!(screen, "We plan to g");
+        t.did(back, &screen);
+        t.touched(t.touch + 1);
+        assert_eq!(run(&mut t, &mut screen), 0);
+        assert_eq!(screen, "We plan to get tea! ");
+    }
+
+    #[test]
+    fn repeated_touches_preserve_long_words_and_accents() {
+        for text in ["Uma tradução extraordinariamente rápida em português!", "Uma tradução"] {
+            let mut t = Typist::new(1);
+            t.finish(text);
+            let mut screen = String::new();
+            while let Some((back, add)) = t.next() {
+                assert_eq!(back, 0);
+                screen.push_str(&add);
+                t.did(back, &add);
+                t.touched(t.touch + 1);
+            }
+            assert_eq!(screen, format!("{text} "));
+        }
+    }
+
+    #[test]
+    fn edit_during_a_partial_word_still_protects_the_users_text() {
+        let mut t = Typist::new(1);
+        t.hear("A palavra incompleta", "A palavra incompleta", Instant::now());
+        let (back, mut screen) = t.next().unwrap();
+        t.did(back, &screen);
+        let touch = t.touch + 1;
+        t.touched(touch);
+        screen.push_str("[edit]");
+        t.finish("A palavra mudou agora.");
+        t.touched(touch);
+        assert_eq!(run(&mut t, &mut screen), 0);
+        assert_eq!(screen, "A palavra in[edit] agora. ");
     }
 
     #[test]

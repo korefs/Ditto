@@ -144,6 +144,10 @@ pub fn type_keys(back: usize, add: &str) -> Result<(), &'static str> {
         }
         Ok::<_, enigo::InputError>(())
     })();
+    // Enigo waits for pending macOS key events in Drop. Keep them marked as ours
+    // until then, so the shortcut watcher doesn't report an edit between chunks.
+    #[cfg(target_os = "macos")]
+    drop(input);
     SENDING.store(false, Ordering::SeqCst);
     result.map_err(|_| fail)
 }
